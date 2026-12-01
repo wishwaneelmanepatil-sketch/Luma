@@ -1,218 +1,178 @@
 package com.victustune.player.ui.screens.extras
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.victustune.player.playback.EqPreset
-import com.victustune.player.playback.EqualizerController
-import com.victustune.player.ui.theme.*
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.victustune.player.data.audio.SoundStudioSettings
+import com.victustune.player.data.audio.SpatialAudioSettings
+import com.victustune.player.data.audio.SpatialAudioStatus
+import com.victustune.player.data.audio.SpatialPreset
+import com.victustune.player.ui.components.LiquidGlassIconButton
+import com.victustune.player.ui.components.LocalHazeState
+import com.victustune.player.ui.components.LocalLiquidBackdrop
+import com.victustune.player.ui.components.LocalLiquidGlassMode
+import com.victustune.player.ui.components.PlaybackEnhancementsSection
+import com.victustune.player.ui.components.SpatialControlsSection
+import com.victustune.player.ui.components.TenBandEqualizerPanel
+import com.victustune.player.ui.components.liquidBackdropSource
+import com.victustune.player.ui.theme.DarkBackground
+import com.victustune.player.ui.theme.ElectricPurple
+import com.victustune.player.ui.theme.TextPrimary
+import com.victustune.player.ui.theme.VividCyan
 
+/**
+ * Full-screen Liquid Glass Audiophile Sound Studio powered by the 32-bit float
+ * [EqAudioProcessor] -> [SpatialAudioProcessor] Media3 pipeline.
+ */
 @Composable
 fun EqualizerScreen(
-    equalizerController: EqualizerController,
+    studioSettings: SoundStudioSettings,
+    spatialSettings: SpatialAudioSettings,
+    spatialStatus: SpatialAudioStatus,
+    accentColor: Color = ElectricPurple,
+    onToggleEqEnabled: (Boolean) -> Unit,
+    onSelectEqPreset: (String) -> Unit,
+    onPreviewEqBands: (List<Float>) -> Unit,
+    onCommitEqBands: (List<Float>) -> Unit,
+    onResetEqFlat: () -> Unit,
+    onToggleLoudnessNormalization: (Boolean) -> Unit,
+    onCrossfadeSecondsChange: (Int) -> Unit,
+    onToggleCellularDataSaver: (Boolean) -> Unit,
+    onToggleSpatialEnabled: (Boolean) -> Unit,
+    onSelectSpatialPreset: (SpatialPreset) -> Unit,
+    onPreviewCustomSpatial: (Float, Float, Float) -> Unit,
+    onCommitCustomSpatial: (Float, Float, Float) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var isEnabled by remember { mutableStateOf(equalizerController.isEnabled) }
-    var selectedPresetName by remember { mutableStateOf("Flat") }
+    val rootBackdrop = LocalLiquidBackdrop.current as? LayerBackdrop
+    val rootHazeState = LocalHazeState.current
+    val effectiveGlassMode = LocalLiquidGlassMode.current
 
-    val bandFrequencies = listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
-    var bandLevels by remember {
-        mutableStateOf(listOf(0, 0, 0, 0, 0))
-    }
-
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(DarkBackground)
-            .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
-        // Top App Bar
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.Default.ArrowBack,
-                    contentDescription = "Back",
-                    tint = TextPrimary
+                .fillMaxSize()
+                .liquidBackdropSource(
+                    backdrop = rootBackdrop,
+                    hazeState = rootHazeState,
+                    effectiveMode = effectiveGlassMode
                 )
-            }
-            Text(
-                text = "Equalizer",
-                style = MaterialTheme.typography.titleLarge,
-                color = TextPrimary,
-                modifier = Modifier.padding(start = 8.dp)
-            )
-        }
-
-        // Enable / Disable Switch Card
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(DarkSurfaceVariant)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "Equalizer Audio FX",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            accentColor.copy(alpha = 0.16f),
+                            DarkBackground,
+                            VividCyan.copy(alpha = 0.08f)
+                        )
+                    )
                 )
-                Text(
-                    text = if (isEnabled) "Active" else "Bypassed",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isEnabled) VividCyan else TextTertiary
-                )
-            }
-
-            Switch(
-                checked = isEnabled,
-                onCheckedChange = {
-                    isEnabled = it
-                    equalizerController.setEnabled(it)
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = ElectricPurple,
-                    uncheckedThumbColor = TextTertiary,
-                    uncheckedTrackColor = DarkSurface
-                )
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Preset Chips
-        Text(
-            text = "PRESETS",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
-            color = TextSecondary,
-            modifier = Modifier.padding(bottom = 8.dp)
         )
 
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(equalizerController.defaultPresets) { preset ->
-                val isSelected = selectedPresetName == preset.name
-                FilterChip(
-                    selected = isSelected,
-                    onClick = {
-                        selectedPresetName = preset.name
-                        bandLevels = preset.levels
-                        equalizerController.applyPreset(preset)
-                    },
-                    label = { Text(preset.name) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = ElectricPurple,
-                        selectedLabelColor = Color.White,
-                        containerColor = DarkSurfaceVariant,
-                        labelColor = TextPrimary
-                    ),
-                    shape = RoundedCornerShape(20.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // 5-band Vertical Sliders
-        Text(
-            text = "FREQUENCY BANDS (-10dB to +10dB)",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
-            color = TextSecondary,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(20.dp))
-                .background(DarkSurfaceVariant.copy(alpha = 0.5f))
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(bottom = 172.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            bandFrequencies.forEachIndexed { index, freqLabel ->
-                val currentLevel = bandLevels.getOrElse(index) { 0 }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassIconButton(
+                    onClick = onBack,
+                    size = 40.dp,
+                    useLiveBackdrop = false
                 ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.padding(start = 6.dp)) {
                     Text(
-                        text = "+10",
+                        text = "SOUND STUDIO",
+                        color = Color.White.copy(alpha = 0.56f),
                         fontSize = 10.sp,
-                        color = TextTertiary
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
                     )
-
-                    // Vertical slider represented via Compose Slider in column
-                    Slider(
-                        value = currentLevel.toFloat(),
-                        onValueChange = { newVal ->
-                            val updated = bandLevels.toMutableList()
-                            updated[index] = newVal.toInt()
-                            bandLevels = updated
-                            equalizerController.setBandLevel(index.toShort(), newVal.toInt().toShort())
-                            selectedPresetName = "Custom"
-                        },
-                        valueRange = -1000f..1000f,
-                        enabled = isEnabled,
-                        colors = SliderDefaults.colors(
-                            thumbColor = ElectricPurple,
-                            activeTrackColor = VividCyan,
-                            inactiveTrackColor = DarkSurface
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .width(120.dp)
-                    )
-
                     Text(
-                        text = "-10",
-                        fontSize = 10.sp,
-                        color = TextTertiary
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = freqLabel,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isEnabled) TextPrimary else TextTertiary
+                        text = "Audiophile EQ & Spatial Audio",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
                     )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(24.dp))
+            TenBandEqualizerPanel(
+                studioSettings = studioSettings,
+                bitPerfectUsbActive = spatialSettings.bitPerfectUsb,
+                accentColor = accentColor,
+                onToggleEnabled = onToggleEqEnabled,
+                onSelectPreset = onSelectEqPreset,
+                onPreviewBands = onPreviewEqBands,
+                onCommitBands = onCommitEqBands,
+                onResetFlat = onResetEqFlat
+            )
+
+            PlaybackEnhancementsSection(
+                studioSettings = studioSettings,
+                accentColor = accentColor,
+                onToggleLoudnessNormalization = onToggleLoudnessNormalization,
+                onCrossfadeSecondsChange = onCrossfadeSecondsChange,
+                onToggleCellularDataSaver = onToggleCellularDataSaver
+            )
+
+            SpatialControlsSection(
+                settings = spatialSettings,
+                status = spatialStatus,
+                accentColor = accentColor,
+                onToggleEnabled = onToggleSpatialEnabled,
+                onSelectPreset = onSelectSpatialPreset,
+                onPreviewCustom = onPreviewCustomSpatial,
+                onCommitCustom = onCommitCustomSpatial,
+                showRoutingToggles = false,
+                showCapabilitiesCard = true
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
     }
 }

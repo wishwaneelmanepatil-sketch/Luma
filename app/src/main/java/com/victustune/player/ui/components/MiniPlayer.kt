@@ -21,7 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -42,25 +44,21 @@ fun MiniPlayer(
     progressStateFlow: StateFlow<PlaybackProgressState>,
     accentColor: Color,
     surfaceTint: Color = DesignTokens.ElevatedSurface,
+    isCompact: Boolean = false,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
+    artworkModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     val song = playbackState.currentSong ?: return
 
     var totalDragOffset by remember { mutableFloatStateOf(0f) }
 
-    Box(
+    LiquidGlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .matteSurface(
-                cornerRadius = DesignTokens.RadiusMiniPlayer,
-                surfaceColor = DesignTokens.ElevatedSurface,
-                tintColor = surfaceTint,
-                tintFraction = 0.55f
-            )
             .draggable(
                 state = rememberDraggableState { delta ->
                     totalDragOffset += delta
@@ -75,13 +73,25 @@ fun MiniPlayer(
                     totalDragOffset = 0f
                 }
             )
-            .clickable(onClick = onExpand)
+            .clickable(onClick = onExpand),
+        shape = RoundedCornerShape(20.dp),
+        tintColor = Color.Unspecified,
+        tintAlpha = 0f,
+        blurRadius = 6.dp,
+        refractionHeight = 16.dp,
+        refractionAmount = 30.dp,
+        surfaceLiftAlpha = 0.10f,
+        elevation = 12.dp
     ) {
-        Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (isCompact) 48.dp else 56.dp)
+        ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Album artwork thumbnail (downsampled for list/miniplayer display)
@@ -98,13 +108,13 @@ fun MiniPlayer(
                     model = artworkRequest,
                     contentDescription = "Cover",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(DesignTokens.ThumbShape)
+                    modifier = artworkModifier
+                        .size(if (isCompact) 34.dp else 40.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(DesignTokens.InteractiveSurface)
                 )
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
                 // Song Title & Artist with Marquee
                 Column(
@@ -113,62 +123,76 @@ fun MiniPlayer(
                     MarqueeText(
                         text = song.title,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = if (isCompact) 12.5.sp else 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                blurRadius = 4f
+                            )
                         ),
-                        color = DesignTokens.TextPrimary
+                        color = Color.White
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = song.artist,
-                        fontSize = 12.sp,
-                        color = DesignTokens.TextSecondary,
-                        maxLines = 1
-                    )
+                    if (!isCompact) {
+                        Spacer(modifier = Modifier.height(1.dp))
+                        Text(
+                            text = song.artist,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.55f),
+                                    blurRadius = 3f
+                                )
+                            ),
+                            fontSize = 11.5.sp,
+                            color = Color.White.copy(alpha = 0.80f),
+                            maxLines = 1
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
-                // Play / Pause Button
-                IconButton(
+                // Clear Liquid Glass Play / Pause Pill Button (inline inside MiniPlayer glass surface)
+                LiquidGlassIconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.18f))
+                    size = if (isCompact) 30.dp else 34.dp,
+                    isSelected = playbackState.isPlaying,
+                    accentColor = accentColor,
+                    useLiveBackdrop = false
                 ) {
                     Icon(
                         imageVector = if (playbackState.isPlaying) VictusIcons.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                        tint = accentColor,
-                        modifier = Modifier.size(21.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                // Skip Next Button
-                IconButton(
+                // Skip Next Clear Glass Button
+                LiquidGlassIconButton(
                     onClick = onSkipNext,
-                    modifier = Modifier.size(36.dp)
+                    size = if (isCompact) 30.dp else 34.dp,
+                    showGlassSurface = false,
+                    useLiveBackdrop = false
                 ) {
                     Icon(
                         imageVector = VictusIcons.SkipNext,
                         contentDescription = "Next",
-                        tint = DesignTokens.TextSecondary,
-                        modifier = Modifier.size(21.dp)
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
 
-            // Isolated leaf 2dp rounded progress bar inset along the bottom edge
+            // Inset progress line along bottom edge
             MiniPlayerProgressBar(
                 progressStateFlow = progressStateFlow,
                 accentColor = accentColor,
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 4.dp)
+                    .padding(horizontal = 14.dp, vertical = 3.dp)
             )
         }
     }
@@ -186,12 +210,21 @@ private fun MiniPlayerProgressBar(
         animationSpec = tween(durationMillis = 200),
         label = "miniPlayerProgress"
     )
-    val trackColor = Color.White.copy(alpha = 0.08f)
+    val trackColor = Color.White.copy(alpha = 0.10f)
+    val glowBrush = remember(accentColor) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.75f),
+                accentColor,
+                VividCyan
+            )
+        )
+    }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(2.dp)
+            .height(2.5.dp)
     ) {
         val radius = CornerRadius(size.height / 2f, size.height / 2f)
         drawRoundRect(
@@ -200,8 +233,15 @@ private fun MiniPlayerProgressBar(
         )
         val fillWidth = (size.width * animatedProgress.coerceIn(0f, 1f))
         if (fillWidth > 0f) {
+            // Soft liquid glow halo around progress edge
             drawRoundRect(
-                color = accentColor,
+                color = accentColor.copy(alpha = 0.35f),
+                topLeft = Offset(0f, -1.dp.toPx()),
+                size = Size(width = fillWidth, height = size.height + 2.dp.toPx()),
+                cornerRadius = radius
+            )
+            drawRoundRect(
+                brush = glowBrush,
                 topLeft = Offset.Zero,
                 size = Size(width = fillWidth, height = size.height),
                 cornerRadius = radius

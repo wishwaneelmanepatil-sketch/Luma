@@ -102,11 +102,14 @@ interface SyncedPlaylistDao {
 
 @Dao
 interface DownloadedTrackDao {
-    @Query("SELECT * FROM downloaded_tracks ORDER BY downloadedAt DESC")
+    @Query("SELECT * FROM downloaded_tracks WHERE isStandaloneDownload = 1 ORDER BY downloadedAt DESC")
     fun getAllDownloadedTracks(): Flow<List<com.victustune.player.data.local.entity.DownloadedTrackEntity>>
 
-    @Query("SELECT * FROM downloaded_tracks WHERE status = 'COMPLETED' ORDER BY downloadedAt DESC")
+    @Query("SELECT * FROM downloaded_tracks WHERE status = 'COMPLETED' AND isStandaloneDownload = 1 ORDER BY downloadedAt DESC")
     fun getCompletedTracks(): Flow<List<com.victustune.player.data.local.entity.DownloadedTrackEntity>>
+
+    @Query("SELECT * FROM downloaded_tracks")
+    fun observeAllTrackDownloadStates(): Flow<List<com.victustune.player.data.local.entity.DownloadedTrackEntity>>
 
     @Query("SELECT * FROM downloaded_tracks WHERE videoId = :videoId LIMIT 1")
     fun getTrack(videoId: String): Flow<com.victustune.player.data.local.entity.DownloadedTrackEntity?>
@@ -129,11 +132,23 @@ interface DownloadedTrackDao {
     @Query("UPDATE downloaded_tracks SET artworkPath = :artworkPath WHERE videoId = :videoId")
     suspend fun updateArtworkPath(videoId: String, artworkPath: String)
 
+    @Query("UPDATE downloaded_tracks SET isStandaloneDownload = :standalone WHERE videoId = :videoId")
+    suspend fun updateStandaloneFlag(videoId: String, standalone: Boolean)
+
+    @Query("UPDATE downloaded_tracks SET formatLabel = :formatLabel WHERE videoId = :videoId")
+    suspend fun updateFormatLabel(videoId: String, formatLabel: String?)
+
     @Query("DELETE FROM downloaded_tracks WHERE videoId = :videoId")
     suspend fun deleteTrack(videoId: String)
 
+    @Query("DELETE FROM downloaded_tracks WHERE isStandaloneDownload = 1")
+    suspend fun deleteStandaloneTracks()
+
     @Query("DELETE FROM downloaded_tracks")
     suspend fun deleteAll()
+
+    @Query("SELECT SUM(sizeBytes) FROM downloaded_tracks WHERE status = 'COMPLETED' AND isStandaloneDownload = 1")
+    fun getStandaloneDownloadSize(): Flow<Long?>
 
     @Query("SELECT SUM(sizeBytes) FROM downloaded_tracks WHERE status = 'COMPLETED'")
     fun getTotalDownloadSize(): Flow<Long?>

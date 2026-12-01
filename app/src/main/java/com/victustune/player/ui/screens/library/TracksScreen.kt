@@ -12,11 +12,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.victustune.player.data.download.DownloadStatus
 import com.victustune.player.data.local.datastore.SortOption
 import com.victustune.player.data.model.Song
+import com.victustune.player.ui.components.LiquidGlassButton
+import com.victustune.player.ui.components.LiquidGlassIconButton
 import com.victustune.player.ui.components.TrackItem
 import com.victustune.player.ui.theme.*
 
@@ -38,6 +41,7 @@ fun TracksScreen(
     downloadStates: Map<String, DownloadStatus> = emptyMap(),
     downloadProgress: Map<String, Float> = emptyMap(),
     onToggleDownload: ((Song) -> Unit)? = null,
+    topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
@@ -45,7 +49,7 @@ fun TracksScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .padding(start = 16.dp, top = topContentPadding, end = 16.dp)
     ) {
         // Top Action Bar: Count, Sort dropdown, Play & Shuffle buttons
         Row(
@@ -110,39 +114,31 @@ fun TracksScreen(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                Button(
+                LiquidGlassButton(
                     onClick = onShuffleAll,
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = VictusIcons.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = VividCyan,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Shuffle", fontSize = 13.sp, color = TextPrimary)
-                }
+                    text = "Shuffle",
+                    leadingIcon = VictusIcons.Shuffle,
+                    leadingIconTint = VividCyan,
+                    isPrimary = false,
+                    fontSize = 13.sp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                    minHeight = 36.dp,
+                    useLiveBackdrop = false
+                )
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Button(
+                LiquidGlassButton(
                     onClick = onPlayAll,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Play",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Play", fontSize = 13.sp, color = Color.White)
-                }
+                    text = "Play",
+                    leadingIcon = Icons.Default.PlayArrow,
+                    isPrimary = true,
+                    accentColor = ElectricPurple,
+                    fontSize = 13.sp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                    minHeight = 36.dp,
+                    useLiveBackdrop = false
+                )
             }
         }
 
@@ -150,7 +146,7 @@ fun TracksScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(bottom = 160.dp)
+            contentPadding = PaddingValues(bottom = 184.dp)
         ) {
             items(
                 items = songs,

@@ -5,12 +5,23 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.victustune.player.VictusTuneApp
+import com.victustune.player.audio.EqAudioController
+import com.victustune.player.audio.SpatialAudioController
+import com.victustune.player.data.audio.SoundStudioSettings
+import com.victustune.player.data.audio.SpatialAudioSettings
+import com.victustune.player.data.audio.SpatialAudioStatus
+import com.victustune.player.data.audio.SpatialPreset
+import com.victustune.player.data.download.NetworkMonitor
+import com.victustune.player.data.download.PlaylistDownloadManager
 import com.victustune.player.data.local.datastore.PreferencesManager
 import com.victustune.player.data.local.datastore.SortOption
+import com.victustune.player.data.local.downloads.DownloadedPlaylistSummary
+import com.victustune.player.data.local.entity.DownloadedTrackEntity
 import com.victustune.player.data.model.*
 import com.victustune.player.data.remote.innertube.SearchFilter
 import com.victustune.player.data.repository.AudioRepository
-import com.victustune.player.data.repository.LyricsRepository
+import com.victustune.player.data.lyrics.LyricsRepository
+import com.victustune.player.data.lyrics.LyricsResult
 import com.victustune.player.data.repository.PlaylistRepository
 import com.victustune.player.data.repository.StreamingRepository
 import com.victustune.player.data.transfer.ExportFormat
@@ -63,15 +74,33 @@ class PlayerViewModel(
     private val preferencesManager: PreferencesManager,
     val equalizerController: EqualizerController,
     private val downloadRepository: com.victustune.player.data.repository.DownloadRepository,
+    private val playlistDownloadManager: PlaylistDownloadManager,
+    private val networkMonitor: NetworkMonitor,
     private val playlistImporter: PlaylistImporter,
-    private val playlistExporter: PlaylistExporter
+    private val playlistExporter: PlaylistExporter,
+    private val spatialAudioController: SpatialAudioController,
+    private val eqAudioController: EqAudioController
 ) : ViewModel() {
+
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
+
+    val downloadedPlaylists: StateFlow<List<DownloadedPlaylistSummary>> =
+        playlistDownloadManager.downloadedPlaylists
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val downloadedPlaylistIds: StateFlow<Set<String>> =
+        playlistDownloadManager.downloadedPlaylistIds
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     private val _importDialogState = MutableStateFlow<ImportDialogState>(ImportDialogState.Idle)
     val importDialogState: StateFlow<ImportDialogState> = _importDialogState.asStateFlow()
 
     private val _transferMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val transferMessage: SharedFlow<String> = _transferMessage.asSharedFlow()
+
+    fun emitMessage(message: String) {
+        _transferMessage.tryEmit(message)
+    }
 
     private var importJob: Job? = null
 
@@ -165,8 +194,29 @@ class PlayerViewModel(
     val sliderPreferences: StateFlow<SliderPreferences> = preferencesManager.sliderPreferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SliderPreferences())
 
+    val liquidGlassMode: StateFlow<LiquidGlassMode> = preferencesManager.liquidGlassModeFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, LiquidGlassMode.CLEAR)
+
+    val appearancePreferences: StateFlow<AppearancePreferences> = preferencesManager.appearancePreferencesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppearancePreferences())
+
+    val spatialSettings: StateFlow<SpatialAudioSettings> = preferencesManager.spatialSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SpatialAudioSettings())
+
+    val soundStudioSettings: StateFlow<SoundStudioSettings> = preferencesManager.soundStudioSettingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SoundStudioSettings())
+
     private val _currentCacheBytes = MutableStateFlow(0L)
     val currentCacheBytes: StateFlow<Long> = _currentCacheBytes.asStateFlow()
+
+    private val _offlineAudioBytes = MutableStateFlow(0L)
+    val offlineAudioBytes: StateFlow<Long> = _offlineAudioBytes.asStateFlow()
+
+    private val _offlineArtworkBytes = MutableStateFlow(0L)
+    val offlineArtworkBytes: StateFlow<Long> = _offlineArtworkBytes.asStateFlow()
+
+    private val _cachedLyricsCount = MutableStateFlow(0)
+    val cachedLyricsCount: StateFlow<Int> = _cachedLyricsCount.asStateFlow()
 
     // Online Explore Feed
     private val _exploreState = MutableStateFlow<ExploreUiState>(ExploreUiState.Loading)
@@ -182,21 +232,22 @@ class PlayerViewModel(
     private val _isSyncingPlaylists = MutableStateFlow(false)
     val isSyncingPlaylists: StateFlow<Boolean> = _isSyncingPlaylists.asStateFlow()
 
-    private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
-    val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
+    private val _lyricsState = MutableStateFlow<LyricsResult>(LyricsResult.Idle)
+    val lyricsState: StateFlow<LyricsResult> = _lyricsState.asStateFlow()
 
     init {
-        // Load lyrics whenever current song changes
+        // Load lyrics whenever active song changes (skip favorite toggle updates via distinctUntilChangedBy { it?.id })
         viewModelScope.launch {
             playbackState
                 .map { it.currentSong }
-                .distinctUntilChanged()
-                .collect { song ->
+                .distinctUntilChangedBy { it?.id }
+                .collectLatest { song ->
                     if (song != null) {
-                        _lyrics.value = lyricsRepository.loadLyricsForSong(song)
                         playlistRepository.recordHistory(song.id)
+                        _lyricsState.value = LyricsResult.Loading
+                        _lyricsState.value = lyricsRepository.loadLyricsForSong(song)
                     } else {
-                        _lyrics.value = emptyList()
+                        _lyricsState.value = LyricsResult.Idle
                     }
                 }
         }
@@ -279,9 +330,13 @@ class PlayerViewModel(
         return streamingRepository.browse(browseId)
     }
 
-    fun playRemoteTrack(track: RemoteTrack, autoRadio: Boolean = true) {
+    fun playRemoteTrack(
+        track: RemoteTrack,
+        autoRadio: Boolean = true,
+        sourceTitle: String = "YouTube Music"
+    ) {
         val song = track.toSong()
-        musicController.playSong(song, listOf(song))
+        musicController.playSong(song, listOf(song), sourceTitle = sourceTitle)
 
         if (autoRadio) {
             viewModelScope.launch {
@@ -303,18 +358,30 @@ class PlayerViewModel(
         }
     }
 
-    fun playRemoteTracks(tracks: List<RemoteTrack>, startIndex: Int = 0) {
+    fun playRemoteTracks(
+        tracks: List<RemoteTrack>,
+        startIndex: Int = 0,
+        sourceTitle: String = "YouTube Music"
+    ) {
         if (tracks.isEmpty()) return
         val songs = tracks.map { it.toSong() }
-        musicController.playQueue(songs, startIndex)
+        musicController.playQueue(songs, startIndex, sourceTitle = sourceTitle)
     }
 
-    fun playSong(song: Song, queue: List<Song> = songs.value) {
-        musicController.playSong(song, queue)
+    fun playSong(
+        song: Song,
+        queue: List<Song> = songs.value,
+        sourceTitle: String? = null
+    ) {
+        musicController.playSong(song, queue, sourceTitle = sourceTitle)
     }
 
-    fun playQueue(queue: List<Song>, startIndex: Int = 0) {
-        musicController.playQueue(queue, startIndex)
+    fun playQueue(
+        queue: List<Song>,
+        startIndex: Int = 0,
+        sourceTitle: String? = null
+    ) {
+        musicController.playQueue(queue, startIndex, sourceTitle = sourceTitle)
     }
 
     fun togglePlayPause() = musicController.togglePlayPause()
@@ -405,8 +472,10 @@ class PlayerViewModel(
 
     fun updateCacheSize() {
         viewModelScope.launch(Dispatchers.IO) {
-            val bytes = MediaCacheManager.getCacheSizeBytes()
-            _currentCacheBytes.value = bytes
+            _currentCacheBytes.value = MediaCacheManager.getCacheSizeBytes()
+            _offlineAudioBytes.value = downloadRepository.getAllOfflineAudioSizeBytes()
+            _offlineArtworkBytes.value = downloadRepository.getOfflineArtworkSizeBytes()
+            _cachedLyricsCount.value = lyricsRepository.getCachedLyricsCount()
         }
     }
 
@@ -444,6 +513,102 @@ class PlayerViewModel(
     fun pauseDownloads() = downloadRepository.pauseDownloads()
 
     fun resumeDownloads() = downloadRepository.resumeDownloads()
+
+    // Dedicated Offline Downloaded Playlists
+    fun observeDownloadedPlaylist(playlistId: String): Flow<DownloadedPlaylistSummary?> =
+        playlistDownloadManager.observeDownloadedPlaylist(playlistId)
+
+    fun observeTracksForDownloadedPlaylist(playlistId: String): Flow<List<DownloadedTrackEntity>> =
+        playlistDownloadManager.observeTracksForDownloadedPlaylist(playlistId)
+
+    fun downloadLocalPlaylist(playlist: Playlist) {
+        viewModelScope.launch {
+            val result = playlistDownloadManager.downloadLocalPlaylist(playlist)
+            if (result.isSuccess) {
+                _transferMessage.tryEmit("Saved \"${playlist.name}\" to Downloaded Playlists")
+            } else {
+                _transferMessage.tryEmit(result.exceptionOrNull()?.message ?: "Unable to download playlist")
+            }
+        }
+    }
+
+    fun downloadFavoritesPlaylist() {
+        viewModelScope.launch {
+            val result = playlistDownloadManager.downloadFavoritesPlaylist()
+            if (result.isSuccess) {
+                _transferMessage.tryEmit("Saved \"Favorite Songs\" to Downloaded Playlists")
+            } else {
+                _transferMessage.tryEmit(result.exceptionOrNull()?.message ?: "Unable to download favorites")
+            }
+        }
+    }
+
+    fun downloadRemotePlaylist(playlist: RemotePlaylist, preloadedTracks: List<RemoteTrack>? = null) {
+        viewModelScope.launch {
+            val result = playlistDownloadManager.downloadRemotePlaylist(playlist, preloadedTracks)
+            if (result.isSuccess) {
+                _transferMessage.tryEmit("Downloading \"${playlist.title}\" for offline playback")
+            } else {
+                _transferMessage.tryEmit(result.exceptionOrNull()?.message ?: "Failed to download playlist")
+            }
+        }
+    }
+
+    fun pausePlaylistDownload(playlistId: String) {
+        viewModelScope.launch {
+            playlistDownloadManager.pausePlaylistDownload(playlistId)
+        }
+    }
+
+    fun resumePlaylistDownload(playlistId: String) {
+        viewModelScope.launch {
+            playlistDownloadManager.resumePlaylistDownload(playlistId)
+        }
+    }
+
+    fun retryFailedPlaylistTracks(playlistId: String) {
+        viewModelScope.launch {
+            playlistDownloadManager.retryFailedTracks(playlistId)
+        }
+    }
+
+    fun removeDownloadedPlaylist(playlistId: String) {
+        viewModelScope.launch {
+            playlistDownloadManager.removeDownloadedPlaylist(playlistId)
+            _transferMessage.tryEmit("Removed offline playlist")
+        }
+    }
+
+    fun playDownloadedPlaylist(
+        tracks: List<DownloadedTrackEntity>,
+        startTrackVideoId: String? = null,
+        shuffle: Boolean = false,
+        sourceTitle: String
+    ) {
+        if (tracks.isEmpty()) return
+        val online = isOnline.value
+        val playableTracks = if (online) {
+            tracks
+        } else {
+            tracks.filter { it.status == "COMPLETED" || it.sourceType == "LOCAL" }
+        }
+        if (playableTracks.isEmpty()) {
+            _transferMessage.tryEmit("No tracks finished downloading yet for offline playback")
+            return
+        }
+        val songsList = playableTracks.map { it.toSong() }
+        if (shuffle) {
+            val shuffled = songsList.shuffled()
+            musicController.playQueue(shuffled, 0, sourceTitle = sourceTitle)
+        } else {
+            val startIndex = if (startTrackVideoId != null) {
+                playableTracks.indexOfFirst { it.videoId == startTrackVideoId }.coerceAtLeast(0)
+            } else {
+                0
+            }
+            musicController.playQueue(songsList, startIndex, sourceTitle = sourceTitle)
+        }
+    }
 
     fun setDownloadWifiOnly(enabled: Boolean) {
         viewModelScope.launch {
@@ -565,6 +730,112 @@ class PlayerViewModel(
         viewModelScope.launch { preferencesManager.setShowSliderThumb(show) }
     }
 
+    fun setLiquidGlassMode(mode: LiquidGlassMode) {
+        viewModelScope.launch { preferencesManager.setLiquidGlassMode(mode) }
+    }
+
+    fun setGlassIntensity(intensity: GlassRefractionIntensity) {
+        viewModelScope.launch { preferencesManager.setGlassIntensity(intensity) }
+    }
+
+    fun setDynamicAlbumColors(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setDynamicAlbumColors(enabled) }
+    }
+
+    fun setFallbackAccentArgb(argb: Long) {
+        viewModelScope.launch { preferencesManager.setFallbackAccentArgb(argb) }
+    }
+
+    fun setFluidBackgroundEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setFluidBackgroundEnabled(enabled) }
+    }
+
+    fun setFluidMotionSpeed(speed: FluidMotionSpeed) {
+        viewModelScope.launch { preferencesManager.setFluidMotionSpeed(speed) }
+    }
+
+    fun setShowDockLabels(show: Boolean) {
+        viewModelScope.launch { preferencesManager.setShowDockLabels(show) }
+    }
+
+    fun setCompactMiniPlayer(compact: Boolean) {
+        viewModelScope.launch { preferencesManager.setCompactMiniPlayer(compact) }
+    }
+
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setHapticFeedbackEnabled(enabled) }
+    }
+
+    fun setLyricsDepthBlurEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setLyricsDepthBlurEnabled(enabled) }
+    }
+
+    fun setLyricsFontSize(size: LyricsFontSizePreset) {
+        viewModelScope.launch { preferencesManager.setLyricsFontSize(size) }
+    }
+
+    fun setLyricsAlignment(alignment: LyricsAlignmentOption) {
+        viewModelScope.launch { preferencesManager.setLyricsAlignment(alignment) }
+    }
+
+    fun setSpatialEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setSpatialEnabled(enabled) }
+    }
+
+    fun selectSpatialPreset(preset: SpatialPreset) {
+        viewModelScope.launch { preferencesManager.selectSpatialPreset(preset) }
+    }
+
+    fun previewCustomSpatialParams(width: Float, crossfeed: Float, roomDepth: Float) {
+        spatialAudioController.previewCustomParams(width, crossfeed, roomDepth)
+    }
+
+    fun updateCustomSpatialParams(width: Float, crossfeed: Float, roomDepth: Float) {
+        viewModelScope.launch { preferencesManager.updateCustomSpatialParams(width, crossfeed, roomDepth) }
+    }
+
+    fun setAutoBypassOnSpeaker(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setAutoBypassOnSpeaker(enabled) }
+    }
+
+    fun setBitPerfectUsb(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setBitPerfectUsb(enabled) }
+    }
+
+    fun setEqEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setEq10Enabled(enabled) }
+    }
+
+    fun selectEqPreset(presetId: String) {
+        viewModelScope.launch { preferencesManager.selectEq10Preset(presetId) }
+    }
+
+    fun previewEqBands(bandsDb: List<Float>) {
+        eqAudioController.previewCustomBands(bandsDb)
+    }
+
+    fun commitEqBands(bandsDb: List<Float>) {
+        viewModelScope.launch { preferencesManager.setEq10CustomBands(bandsDb) }
+    }
+
+    fun resetEqToFlat() {
+        viewModelScope.launch { preferencesManager.resetEq10ToFlat() }
+    }
+
+    fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setLoudnessNormalizationEnabled(enabled) }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        viewModelScope.launch { preferencesManager.setCrossfadeSeconds(seconds) }
+    }
+
+    fun setCellularDataSaver(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setCellularDataSaver(enabled)
+        }
+    }
+
     fun setLoopStart(ms: Long? = null, fromDrag: Boolean = false) = musicController.setLoopStart(ms, fromDrag)
 
     fun setLoopEnd(ms: Long? = null, fromDrag: Boolean = false) = musicController.setLoopEnd(ms, fromDrag)
@@ -576,6 +847,24 @@ class PlayerViewModel(
     fun toggleLoop() = musicController.toggleLoop()
 
     fun clearLoop() = musicController.clearLoop()
+
+    fun retryLyrics() {
+        val song = playbackState.value.currentSong ?: return
+        viewModelScope.launch {
+            _lyricsState.value = LyricsResult.Loading
+            _lyricsState.value = lyricsRepository.loadLyricsForSong(song, forceRefresh = true)
+        }
+    }
+
+    fun nudgeLyricsOffset(deltaMs: Long) {
+        val song = playbackState.value.currentSong ?: return
+        val current = _lyricsState.value as? LyricsResult.Synced ?: return
+        val newOffset = (current.offsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+        _lyricsState.value = current.copy(offsetMs = newOffset)
+        viewModelScope.launch {
+            lyricsRepository.updateOffset(lyricsRepository.trackCacheKey(song), newOffset)
+        }
+    }
 
     companion object {
         fun factory(app: VictusTuneApp): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
@@ -591,8 +880,12 @@ class PlayerViewModel(
                     preferencesManager = container.preferencesManager,
                     equalizerController = container.equalizerController,
                     downloadRepository = container.downloadRepository,
+                    playlistDownloadManager = container.playlistDownloadManager,
+                    networkMonitor = container.networkMonitor,
                     playlistImporter = container.playlistImporter,
-                    playlistExporter = container.playlistExporter
+                    playlistExporter = container.playlistExporter,
+                    spatialAudioController = container.spatialAudioController,
+                    eqAudioController = container.eqAudioController
                 ) as T
             }
         }

@@ -23,11 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.victustune.player.data.auth.AuthManager
-import com.victustune.player.ui.theme.DarkBackground
-import com.victustune.player.ui.theme.DarkSurface
-import com.victustune.player.ui.theme.TextPrimary
-import com.victustune.player.ui.theme.TextSecondary
-import com.victustune.player.ui.theme.VividCyan
+import com.victustune.player.ui.components.LiquidGlassIconButton
+import com.victustune.player.ui.theme.*
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -63,11 +60,16 @@ fun LoginScreen(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            LiquidGlassIconButton(
+                onClick = onBack,
+                size = 38.dp,
+                useLiveBackdrop = false
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = TextPrimary
+                    tint = TextPrimary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
 

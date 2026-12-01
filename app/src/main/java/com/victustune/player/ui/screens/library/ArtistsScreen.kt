@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.victustune.player.data.model.Artist
@@ -29,26 +30,23 @@ import com.victustune.player.ui.theme.TextSecondary
 fun ArtistsScreen(
     artists: List<Artist>,
     onArtistClick: (Artist) -> Unit,
+    topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp)
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = topContentPadding, end = 16.dp, bottom = 184.dp)
     ) {
-        Text(
-            text = "${artists.size} artists",
-            style = MaterialTheme.typography.titleMedium,
-            color = TextSecondary,
-            modifier = Modifier.padding(vertical = 12.dp)
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 160.dp)
-        ) {
-            items(
+        item(key = "artists_count_header", contentType = "header") {
+            Text(
+                text = "${artists.size} artists",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextSecondary,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+        items(
                 items = artists,
                 key = { it.id },
                 contentType = { "artist_row" }
@@ -96,4 +94,3 @@ fun ArtistsScreen(
             }
         }
     }
-}

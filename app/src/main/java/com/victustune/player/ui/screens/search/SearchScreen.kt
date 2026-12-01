@@ -26,17 +26,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.shapes.Capsule
 import com.victustune.player.data.download.DownloadStatus
 import com.victustune.player.data.model.*
+import com.victustune.player.ui.components.LiquidGlassButton
+import com.victustune.player.ui.components.LiquidGlassChip
+import com.victustune.player.ui.components.LiquidGlassIconButton
+import com.victustune.player.ui.components.LiquidGlassSurface
+import com.victustune.player.ui.components.LocalHazeState
+import com.victustune.player.ui.components.LocalLiquidBackdrop
+import com.victustune.player.ui.components.LocalLiquidGlassMode
 import com.victustune.player.ui.components.TrackItem
+import com.victustune.player.ui.components.liquidBackdropSource
 import com.victustune.player.ui.theme.*
 import com.victustune.player.ui.viewmodel.OnlineSearchUiState
 import com.victustune.player.ui.viewmodel.SearchCategory
@@ -74,6 +87,12 @@ fun SearchScreen(
     val recentSearches by searchViewModel.recentSearches.collectAsStateWithLifecycle()
 
     val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    val rootBackdrop = LocalLiquidBackdrop.current as? LayerBackdrop
+    val rootHazeState = LocalHazeState.current
+    val effectiveGlassMode = LocalLiquidGlassMode.current
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val topOverlayPadding = with(density) { headerHeightPx.toDp() }.coerceAtLeast(124.dp)
 
     LaunchedEffect(searchQuery) {
         onQueryActiveChange(searchQuery.isNotEmpty())
@@ -86,242 +105,105 @@ fun SearchScreen(
         onQueryActiveChange(false)
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(DarkBackground)
-    ) {
-        // Top Search Bar
-        Row(
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-bleed results container captured into root backdrop so scrolling results visibly
+        // refract behind the floating top Search Bar AND bottom MiniPlayer / FloatingMacDock.
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = TextPrimary
+                .fillMaxSize()
+                .background(DarkBackground)
+                .liquidBackdropSource(
+                    backdrop = rootBackdrop,
+                    hazeState = rootHazeState,
+                    effectiveMode = effectiveGlassMode
                 )
-            }
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchViewModel.onQueryChanged(it) },
-                placeholder = { Text("Search YouTube Music or local...", color = TextTertiary) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = TextSecondary
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = {
-                            searchViewModel.clearQuery()
-                            focusManager.clearFocus()
-                            onQueryActiveChange(false)
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Clear,
-                                contentDescription = "Clear",
-                                tint = TextSecondary
-                            )
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        focusManager.clearFocus()
-                        searchViewModel.submitSearch()
-                    }
-                ),
-                singleLine = true,
-                shape = RoundedCornerShape(20.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = DarkSurfaceVariant,
-                    unfocusedContainerColor = DarkSurfaceVariant,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedBorderColor = VividCyan,
-                    unfocusedBorderColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp)
-            )
-        }
-
-        // Filter Chips Row: Songs (default), Albums, Artists, Playlists, Local
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(SearchCategory.values()) { category ->
-                val isSelected = category == selectedCategory
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { searchViewModel.onCategorySelected(category) },
-                    label = {
-                        Text(
-                            text = category.title,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = VividCyan.copy(alpha = 0.22f),
-                        selectedLabelColor = VividCyan,
-                        containerColor = DarkSurfaceVariant,
-                        labelColor = TextSecondary
-                    ),
-                    border = if (isSelected) {
-                        FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = true,
-                            selectedBorderColor = VividCyan.copy(alpha = 0.6f),
-                            selectedBorderWidth = 1.dp
-                        )
-                    } else {
-                        null
-                    }
-                )
-            }
-        }
-
-        // Live InnerTube Search Suggestions while typing online
-        if (searchQuery.isNotBlank() &&
-            selectedCategory != SearchCategory.LOCAL &&
-            !isOfflineFallback &&
-            searchSuggestions.isNotEmpty()
-        ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(
-                    items = searchSuggestions,
-                    key = { it },
-                    contentType = { "search_suggestion" }
-                ) { suggestion ->
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(DarkSurfaceVariant.copy(alpha = 0.7f))
-                            .border(
-                                width = 0.5.dp,
-                                color = Color.White.copy(alpha = 0.1f),
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            .clickable {
-                                focusManager.clearFocus()
-                                searchViewModel.submitSearch(suggestion)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = VividCyan,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = suggestion,
-                            color = TextPrimary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Content Area
         if (searchQuery.isEmpty()) {
             // Recent Searches View
             if (recentSearches.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        top = topOverlayPadding,
+                        end = 20.dp,
+                        bottom = 184.dp
+                    )
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Recent Searches",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary
-                        )
-                        TextButton(onClick = { searchViewModel.clearRecentSearches() }) {
-                            Text("Clear All", color = TextTertiary, fontSize = 12.sp)
+                    item(key = "recent_header", contentType = "header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Recent Searches",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
+                            LiquidGlassButton(
+                                onClick = { searchViewModel.clearRecentSearches() },
+                                text = "Clear All",
+                                fontSize = 11.sp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                                minHeight = 28.dp,
+                                useLiveBackdrop = false
+                            )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        contentPadding = PaddingValues(start = 0.dp, top = 0.dp, end = 0.dp, bottom = 160.dp)
-                    ) {
-                        items(
-                            items = recentSearches,
-                            key = { it },
-                            contentType = { "recent_search" }
-                        ) { query ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        focusManager.clearFocus()
-                                        searchViewModel.submitSearch(query)
-                                    }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                    items(
+                        items = recentSearches,
+                        key = { it },
+                        contentType = { "recent_search" }
+                    ) { query ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    searchViewModel.submitSearch(query)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = VictusIcons.History,
+                                    contentDescription = null,
+                                    tint = TextTertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = query,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                            }
+                            IconButton(
+                                onClick = { searchViewModel.deleteRecentSearch(query) },
+                                modifier = Modifier.size(24.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = VictusIcons.History,
-                                        contentDescription = null,
-                                        tint = TextTertiary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = query,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextSecondary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { searchViewModel.deleteRecentSearch(query) },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = VictusIcons.Close,
-                                        contentDescription = "Delete",
-                                        tint = TextTertiary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = VictusIcons.Close,
+                                    contentDescription = "Delete",
+                                    tint = TextTertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
                 }
             } else {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topOverlayPadding, bottom = 184.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -342,48 +224,58 @@ fun SearchScreen(
             }
         } else if (selectedCategory == SearchCategory.LOCAL || isOfflineFallback) {
             // Local & Downloaded Offline Results (explicit Local filter OR automatic Offline Fallback)
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (isOfflineFallback && selectedCategory != SearchCategory.LOCAL) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(DarkSurfaceVariant)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+            if (filteredLocalSongs.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topOverlayPadding, bottom = 184.dp)
+                ) {
+                    if (isOfflineFallback && selectedCategory != SearchCategory.LOCAL) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DarkSurfaceVariant)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = VividCyan,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Offline — showing local & downloaded tracks",
-                                color = TextPrimary,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = VividCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Offline — showing local & downloaded tracks",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            LiquidGlassButton(
+                                onClick = { searchViewModel.retrySearch() },
+                                text = "Retry",
+                                isPrimary = true,
+                                accentColor = VividCyan,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                                minHeight = 30.dp,
+                                useLiveBackdrop = false
                             )
-                        }
-                        TextButton(
-                            onClick = { searchViewModel.retrySearch() },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                        ) {
-                            Text("Retry", color = VividCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                }
 
-                if (filteredLocalSongs.isEmpty()) {
                     Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -396,20 +288,71 @@ fun SearchScreen(
                             style = MaterialTheme.typography.bodyLarge
                         )
                     }
-                } else {
-                    Text(
-                        text = "${filteredLocalSongs.size} local & downloaded results",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextTertiary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        top = topOverlayPadding,
+                        end = 16.dp,
+                        bottom = 184.dp
                     )
+                ) {
+                    if (isOfflineFallback && selectedCategory != SearchCategory.LOCAL) {
+                        item(key = "offline_banner", contentType = "banner") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DarkSurfaceVariant)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = VividCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Offline — showing local & downloaded tracks",
+                                        color = TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                LiquidGlassButton(
+                                    onClick = { searchViewModel.retrySearch() },
+                                    text = "Retry",
+                                    isPrimary = true,
+                                    accentColor = VividCyan,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                                    minHeight = 30.dp,
+                                    useLiveBackdrop = false
+                                )
+                            }
+                        }
+                    }
 
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        contentPadding = PaddingValues(start = 16.dp, top = 0.dp, end = 16.dp, bottom = 160.dp)
-                    ) {
-                        items(
+                    item(key = "local_count", contentType = "header") {
+                        Text(
+                            text = "${filteredLocalSongs.size} local & downloaded results",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextTertiary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    items(
                             items = filteredLocalSongs,
                             key = { it.id },
                             contentType = { "local_search_track" }
@@ -439,18 +382,22 @@ fun SearchScreen(
                         }
                     }
                 }
-            }
         } else {
             // Online Search Results (Songs, Albums, Artists, Playlists)
             when (val state = onlineSearchState) {
                 is OnlineSearchUiState.Loading -> {
-                    SearchResultsLoadingSkeleton()
+                    SearchResultsLoadingSkeleton(topPadding = topOverlayPadding)
                 }
                 is OnlineSearchUiState.Error -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 24.dp),
+                            .padding(
+                                start = 24.dp,
+                                top = topOverlayPadding,
+                                end = 24.dp,
+                                bottom = 184.dp
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -468,18 +415,18 @@ fun SearchScreen(
                                 color = Color(0xFFFF5252),
                                 style = MaterialTheme.typography.bodyMedium
                             )
-                            Button(
+                            LiquidGlassButton(
                                 onClick = { searchViewModel.retrySearch() },
-                                colors = ButtonDefaults.buttonColors(containerColor = VividCyan),
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Text("Retry", color = Color.Black, fontWeight = FontWeight.Bold)
-                            }
+                                text = "Retry",
+                                isPrimary = true,
+                                accentColor = VividCyan,
+                                useLiveBackdrop = false
+                            )
                         }
                     }
                 }
                 is OnlineSearchUiState.Idle -> {
-                    SearchResultsLoadingSkeleton()
+                    SearchResultsLoadingSkeleton(topPadding = topOverlayPadding)
                 }
                 is OnlineSearchUiState.Success -> {
                     val result = state.result
@@ -493,7 +440,9 @@ fun SearchScreen(
 
                     if (isEmptyForCategory) {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = topOverlayPadding, bottom = 184.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -505,7 +454,12 @@ fun SearchScreen(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, top = 0.dp, end = 16.dp, bottom = 160.dp),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                top = topOverlayPadding,
+                                end = 16.dp,
+                                bottom = 184.dp
+                            ),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             when (selectedCategory) {
@@ -584,11 +538,164 @@ fun SearchScreen(
                 }
             }
         }
+        }
+
+        // Floating Clear-Glass Top Search Bar & Filter Chips (rendered outside Haze / Backdrop source)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .onSizeChanged { headerHeightPx = it.height }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LiquidGlassIconButton(
+                    onClick = onBack,
+                    size = 44.dp,
+                    useLiveBackdrop = true,
+                    backdrop = rootBackdrop,
+                    hazeState = rootHazeState,
+                    mode = effectiveGlassMode
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
+                    )
+                }
+
+                LiquidGlassSurface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 4.dp),
+                    shape = remember { Capsule() },
+                    tintColor = Color.Unspecified,
+                    tintAlpha = 0f,
+                    blurRadius = 6.dp,
+                    refractionHeight = 16.dp,
+                    refractionAmount = 32.dp,
+                    surfaceLiftAlpha = 0.10f,
+                    elevation = 10.dp
+                ) {
+                    TextField(
+                        value = searchQuery,
+                        onValueChange = { searchViewModel.onQueryChanged(it) },
+                        placeholder = { Text("Search YouTube Music or local...", color = TextTertiary) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = TextSecondary
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                LiquidGlassIconButton(
+                                    onClick = {
+                                        searchViewModel.clearQuery()
+                                        focusManager.clearFocus()
+                                        onQueryActiveChange(false)
+                                    },
+                                    size = 34.dp,
+                                    showGlassSurface = false,
+                                    useLiveBackdrop = false
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "Clear",
+                                        tint = TextSecondary
+                                    )
+                                }
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                focusManager.clearFocus()
+                                searchViewModel.submitSearch()
+                            }
+                        ),
+                        singleLine = true,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = VividCyan
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Clear Liquid Glass Filter Chips Row
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(SearchCategory.values()) { category ->
+                    val isSelected = category == selectedCategory
+                    LiquidGlassChip(
+                        selected = isSelected,
+                        onClick = { searchViewModel.onCategorySelected(category) },
+                        label = category.title,
+                        accentColor = VividCyan,
+                        useLiveBackdrop = true,
+                        backdrop = rootBackdrop,
+                        hazeState = rootHazeState,
+                        mode = effectiveGlassMode
+                    )
+                }
+            }
+
+            // Live InnerTube Search Suggestions while typing online
+            if (searchQuery.isNotBlank() &&
+                selectedCategory != SearchCategory.LOCAL &&
+                !isOfflineFallback &&
+                searchSuggestions.isNotEmpty()
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(
+                        items = searchSuggestions,
+                        key = { it },
+                        contentType = { "search_suggestion" }
+                    ) { suggestion ->
+                        LiquidGlassChip(
+                            selected = false,
+                            onClick = {
+                                focusManager.clearFocus()
+                                searchViewModel.submitSearch(suggestion)
+                            },
+                            label = suggestion,
+                            leadingIcon = Icons.Default.Search,
+                            accentColor = VividCyan,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            useLiveBackdrop = true,
+                            backdrop = rootBackdrop,
+                            hazeState = rootHazeState,
+                            mode = effectiveGlassMode
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun SearchResultsLoadingSkeleton() {
+private fun SearchResultsLoadingSkeleton(topPadding: Dp = 8.dp) {
     val transition = rememberInfiniteTransition(label = "searchSkeletonShimmer")
     val alpha by transition.animateFloat(
         initialValue = 0.28f,
@@ -602,7 +709,7 @@ private fun SearchResultsLoadingSkeleton() {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = topPadding, end = 16.dp, bottom = 184.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(7) {

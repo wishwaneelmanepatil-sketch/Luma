@@ -1,5 +1,8 @@
 package com.victustune.player
 
+import com.victustune.player.data.audio.SpatialActiveMode
+import com.victustune.player.data.audio.SpatialAudioStatus
+import com.victustune.player.data.model.AudioFormatInfo
 import com.victustune.player.data.model.PlaybackProgressState
 import com.victustune.player.data.model.PlaybackUiState
 import com.victustune.player.data.model.RepeatMode
@@ -36,5 +39,76 @@ class PlaybackStateAndFormatTest {
         assertFalse(state.isLoading)
         assertEquals(RepeatMode.OFF, state.repeatMode)
         assertEquals(-1, state.currentQueueIndex)
+        assertEquals("Up Next", state.playingContextTitle)
+    }
+
+    @Test
+    fun audioFormatInfoFormatsHiResLosslessAndLossyBadges() {
+        val hiRes = AudioFormatInfo(
+            codecLabel = "FLAC",
+            sampleRateHz = 96_000,
+            bitDepth = 24,
+            isLossless = true,
+            isHiRes = true
+        )
+        assertEquals("HI-RES · FLAC · 24-bit · 96 kHz", hiRes.compactBadgeText)
+
+        val cdLossless = AudioFormatInfo(
+            codecLabel = "FLAC",
+            sampleRateHz = 44_100,
+            bitDepth = 16,
+            isLossless = true,
+            isHiRes = false
+        )
+        assertEquals("LOSSLESS · FLAC · 16-bit · 44.1 kHz", cdLossless.compactBadgeText)
+
+        val opus = AudioFormatInfo(
+            codecLabel = "OPUS",
+            bitrateKbps = 256,
+            sampleRateHz = 48_000,
+            isLossless = false,
+            isHiRes = false
+        )
+        assertEquals("OPUS · 256 kbps", opus.compactBadgeText)
+
+        assertEquals(
+            "DOLBY ATMOS · 48 kHz",
+            AudioFormatInfo(
+                codecLabel = "E-AC-3 JOC",
+                sampleRateHz = 48_000,
+                channelCount = 6,
+                isDolbyAtmos = true
+            ).formatBadgeText(
+                SpatialAudioStatus(
+                    activeMode = SpatialActiveMode.NATIVE_MULTICHANNEL,
+                    activeBadgeLabel = "DOLBY ATMOS"
+                )
+            )
+        )
+
+        assertEquals(
+            "SPATIAL · FLAC 5.1",
+            AudioFormatInfo(
+                codecLabel = "FLAC",
+                sampleRateHz = 48_000,
+                channelCount = 6,
+                isLossless = true
+            ).formatBadgeText(
+                SpatialAudioStatus(
+                    activeMode = SpatialActiveMode.NATIVE_MULTICHANNEL,
+                    activeBadgeLabel = "SPATIAL · 5.1"
+                )
+            )
+        )
+
+        assertEquals(
+            "FLAC 24-bit · SPATIAL DSP",
+            hiRes.formatBadgeText(
+                SpatialAudioStatus(
+                    activeMode = SpatialActiveMode.STEREO_DSP_32BIT,
+                    activeBadgeLabel = "SPATIAL DSP · 32-bit"
+                )
+            )
+        )
     }
 }

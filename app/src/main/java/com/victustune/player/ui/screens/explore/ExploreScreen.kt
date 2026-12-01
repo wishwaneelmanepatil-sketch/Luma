@@ -25,10 +25,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.victustune.player.data.model.*
+import com.victustune.player.ui.components.LiquidGlassButton
 import com.victustune.player.ui.components.MarqueeText
 import com.victustune.player.ui.theme.*
 import com.victustune.player.ui.viewmodel.ExploreUiState
@@ -41,6 +43,7 @@ fun ExploreScreen(
     onAlbumClick: (RemoteAlbum) -> Unit,
     onArtistClick: (RemoteArtist) -> Unit,
     onPlaylistClick: (RemotePlaylist) -> Unit,
+    topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -50,7 +53,7 @@ fun ExploreScreen(
     ) {
         when (exploreState) {
             is ExploreUiState.Loading -> {
-                ExploreSkeleton()
+                ExploreSkeleton(topContentPadding = topContentPadding)
             }
             is ExploreUiState.Error -> {
                 Column(
@@ -72,21 +75,21 @@ fun ExploreScreen(
                         color = TextSecondary
                     )
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(
+                    LiquidGlassButton(
                         onClick = onRetry,
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple)
-                    ) {
-                        Icon(imageVector = Icons.Default.Refresh, contentDescription = null, tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Retry", color = Color.White)
-                    }
+                        text = "Retry",
+                        leadingIcon = Icons.Default.Refresh,
+                        isPrimary = true,
+                        accentColor = VividCyan,
+                        useLiveBackdrop = false
+                    )
                 }
             }
             is ExploreUiState.Success -> {
                 val result = exploreState.result
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 160.dp),
+                    contentPadding = PaddingValues(top = topContentPadding + 12.dp, bottom = 184.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp)
                 ) {
                     itemsIndexed(
@@ -406,11 +409,11 @@ fun RemotePlaylistCard(
 }
 
 @Composable
-fun ExploreSkeleton() {
+fun ExploreSkeleton(topContentPadding: Dp = 0.dp) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
+            .padding(start = 20.dp, top = topContentPadding + 20.dp, end = 20.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
         repeat(3) {

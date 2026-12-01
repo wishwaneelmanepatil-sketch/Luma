@@ -41,6 +41,8 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.victustune.player.data.model.QueueEntry
+import com.victustune.player.ui.components.LiquidGlassIconButton
+import com.victustune.player.ui.components.LiquidGlassSurface
 import com.victustune.player.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -178,15 +180,41 @@ fun QueueBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = DarkSurface,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = TextTertiary) }
+        containerColor = Color.Transparent,
+        dragHandle = null
     ) {
-        Column(
+        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        LiquidGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.75f)
+                .fillMaxHeight(0.78f),
+            shape = sheetShape,
+            tintColor = accentColor,
+            tintAlpha = 0.04f,
+            blurRadius = 6.dp,
+            surfaceLiftAlpha = 0.14f,
+            elevation = 14.dp,
+            backdrop = null,
+            hazeState = null
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
                 .padding(horizontal = 16.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 38.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -207,11 +235,16 @@ fun QueueBottomSheet(
                     )
                 }
 
-                IconButton(onClick = onDismiss) {
+                LiquidGlassIconButton(
+                    onClick = onDismiss,
+                    size = 38.dp,
+                    useLiveBackdrop = false
+                ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close queue",
-                        tint = TextSecondary
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -456,6 +489,7 @@ fun QueueBottomSheet(
                     }
                 }
             }
+        }
         }
     }
 }

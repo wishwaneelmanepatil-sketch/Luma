@@ -31,6 +31,8 @@ import com.victustune.player.data.model.BrowseResult
 import com.victustune.player.data.model.RemoteTrack
 import com.victustune.player.data.model.Song
 import com.victustune.player.data.remote.innertube.ThumbnailUtils
+import com.victustune.player.ui.components.LiquidGlassButton
+import com.victustune.player.ui.components.LiquidGlassIconButton
 import com.victustune.player.ui.theme.*
 
 @Composable
@@ -48,6 +50,8 @@ fun RemoteDetailScreen(
     onAddToPlaylist: (Song) -> Unit,
     onToggleFavorite: (Song) -> Unit = {},
     onDownloadAll: ((List<RemoteTrack>) -> Unit)? = null,
+    onDownloadPlaylist: ((String, String?, String?, List<RemoteTrack>) -> Unit)? = null,
+    isPlaylistDownloaded: Boolean = false,
     downloadStates: Map<String, DownloadStatus> = emptyMap(),
     downloadProgress: Map<String, Float> = emptyMap(),
     onToggleDownload: ((RemoteTrack) -> Unit)? = null,
@@ -82,7 +86,7 @@ fun RemoteDetailScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 160.dp)
+            contentPadding = PaddingValues(bottom = 184.dp)
         ) {
             // Header Image & Back Button
             item {
@@ -123,37 +127,37 @@ fun RemoteDetailScreen(
                         )
                     }
 
-                    IconButton(
+                    LiquidGlassIconButton(
                         onClick = onBack,
+                        size = 40.dp,
+                        useLiveBackdrop = false,
                         modifier = Modifier
                             .statusBarsPadding()
                             .padding(12.dp)
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.5f))
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
                     if (onExportPlaylist != null && tracks.isNotEmpty()) {
-                        IconButton(
+                        LiquidGlassIconButton(
                             onClick = { onExportPlaylist(displayTitle, tracks) },
+                            size = 40.dp,
+                            useLiveBackdrop = false,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .statusBarsPadding()
                                 .padding(12.dp)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.5f))
                         ) {
                             Icon(
                                 imageVector = VictusIcons.ExportPlaylist,
                                 contentDescription = "Export Playlist",
-                                tint = VividCyan
+                                tint = VividCyan,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -207,47 +211,62 @@ fun RemoteDetailScreen(
                     // Transport Actions
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
+                        LiquidGlassButton(
                             onClick = { if (tracks.isNotEmpty()) onPlayAll(tracks) },
+                            text = "Play",
+                            leadingIcon = Icons.Default.PlayArrow,
                             enabled = tracks.isNotEmpty(),
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = VividCyan,
-                                contentColor = Color.Black
-                            ),
-                            shape = RoundedCornerShape(24.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Play", fontWeight = FontWeight.Bold)
-                        }
+                            isPrimary = true,
+                            accentColor = VividCyan,
+                            useLiveBackdrop = false,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                        OutlinedButton(
+                        LiquidGlassButton(
                             onClick = { if (tracks.isNotEmpty()) onShuffleAll(tracks.shuffled()) },
+                            text = "Shuffle",
+                            leadingIcon = VictusIcons.Shuffle,
                             enabled = tracks.isNotEmpty(),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
-                        ) {
-                            Icon(imageVector = VictusIcons.Shuffle, contentDescription = null, tint = TextPrimary)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Shuffle")
-                        }
+                            isPrimary = false,
+                            useLiveBackdrop = false,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                        if (onDownloadAll != null) {
-                            OutlinedButton(
-                                onClick = { if (tracks.isNotEmpty()) onDownloadAll(tracks) },
+                        val showPlaylistDownload = onDownloadPlaylist != null
+                        if (showPlaylistDownload || onDownloadAll != null) {
+                            val buttonTint = if (isPlaylistDownloaded) Color(0xFF10B981) else VividCyan
+                            LiquidGlassButton(
+                                onClick = {
+                                    if (tracks.isNotEmpty()) {
+                                        if (onDownloadPlaylist != null) {
+                                            onDownloadPlaylist(
+                                                displayTitle,
+                                                initialSubtitle ?: detailResult?.description,
+                                                displayThumbnail,
+                                                tracks
+                                            )
+                                        } else {
+                                            onDownloadAll?.invoke(tracks)
+                                        }
+                                    }
+                                },
+                                text = when {
+                                    isPlaylistDownloaded -> "Saved"
+                                    showPlaylistDownload -> "Save"
+                                    else -> "Download"
+                                },
+                                leadingIcon = if (isPlaylistDownloaded) VictusIcons.OfflinePin else VictusIcons.Download,
+                                leadingIconTint = buttonTint,
                                 enabled = tracks.isNotEmpty(),
-                                modifier = Modifier.weight(1.1f),
-                                shape = RoundedCornerShape(24.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = VividCyan)
-                            ) {
-                                Icon(imageVector = VictusIcons.Download, contentDescription = null, tint = VividCyan, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Download All", fontSize = 12.sp)
-                            }
+                                isPrimary = isPlaylistDownloaded,
+                                accentColor = buttonTint,
+                                fontSize = 12.sp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                useLiveBackdrop = false,
+                                modifier = Modifier.weight(1.05f)
+                            )
                         }
                     }
 

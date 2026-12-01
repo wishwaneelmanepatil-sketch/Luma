@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.victustune.player.data.local.dao.DownloadedTrackDao
 import com.victustune.player.data.local.dao.FavoriteDao
 import com.victustune.player.data.local.dao.HistoryDao
@@ -11,6 +13,9 @@ import com.victustune.player.data.local.dao.PlaylistDao
 import com.victustune.player.data.local.dao.SavedTrackDao
 import com.victustune.player.data.local.dao.SearchHistoryDao
 import com.victustune.player.data.local.dao.SyncedPlaylistDao
+import com.victustune.player.data.local.downloads.DownloadedPlaylistDao
+import com.victustune.player.data.local.downloads.DownloadedPlaylistEntity
+import com.victustune.player.data.local.downloads.DownloadedPlaylistTrackCrossRef
 import com.victustune.player.data.local.entity.DownloadedTrackEntity
 import com.victustune.player.data.local.entity.FavoriteEntity
 import com.victustune.player.data.local.entity.HistoryEntity
@@ -19,6 +24,8 @@ import com.victustune.player.data.local.entity.PlaylistSongCrossRef
 import com.victustune.player.data.local.entity.SavedTrackEntity
 import com.victustune.player.data.local.entity.SearchHistoryEntity
 import com.victustune.player.data.local.entity.SyncedPlaylistEntity
+import com.victustune.player.data.lyrics.LyricsDao
+import com.victustune.player.data.lyrics.LyricsEntity
 
 @Database(
     entities = [
@@ -29,9 +36,12 @@ import com.victustune.player.data.local.entity.SyncedPlaylistEntity
         SearchHistoryEntity::class,
         SyncedPlaylistEntity::class,
         DownloadedTrackEntity::class,
-        SavedTrackEntity::class
+        SavedTrackEntity::class,
+        LyricsEntity::class,
+        DownloadedPlaylistEntity::class,
+        DownloadedPlaylistTrackCrossRef::class
     ],
-    version = 6,
+    version = 8,
     exportSchema = false
 )
 abstract class VictusTuneDatabase : RoomDatabase() {
@@ -42,10 +52,72 @@ abstract class VictusTuneDatabase : RoomDatabase() {
     abstract fun syncedPlaylistDao(): SyncedPlaylistDao
     abstract fun downloadedTrackDao(): DownloadedTrackDao
     abstract fun savedTrackDao(): SavedTrackDao
+    abstract fun lyricsDao(): LyricsDao
+    abstract fun downloadedPlaylistDao(): DownloadedPlaylistDao
 
     companion object {
         @Volatile
         private var INSTANCE: VictusTuneDatabase? = null
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyrics_cache` (
+                        `trackId` TEXT NOT NULL,
+                        `videoId` TEXT,
+                        `isSynced` INTEGER NOT NULL,
+                        `syncedLinesJson` TEXT,
+                        `plainLyrics` TEXT,
+                        `sourceAttribution` TEXT,
+                        `offsetMs` INTEGER NOT NULL,
+                        `fetchedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `downloaded_tracks` ADD COLUMN `sourceType` TEXT NOT NULL DEFAULT 'YOUTUBE_MUSIC'")
+                db.execSQL("ALTER TABLE `downloaded_tracks` ADD COLUMN `localAudioPath` TEXT")
+                db.execSQL("ALTER TABLE `downloaded_tracks` ADD COLUMN `formatLabel` TEXT")
+                db.execSQL("ALTER TABLE `downloaded_tracks` ADD COLUMN `isStandaloneDownload` INTEGER NOT NULL DEFAULT 1")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `downloaded_playlists` (
+                        `playlistId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `subtitleOrAuthor` TEXT,
+                        `sourceType` TEXT NOT NULL,
+                        `localCoverPath` TEXT,
+                        `remoteCoverUrl` TEXT,
+                        `totalTrackCount` INTEGER NOT NULL,
+                        `downloadedAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`playlistId`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `downloaded_playlist_tracks` (
+                        `playlistId` TEXT NOT NULL,
+                        `trackId` TEXT NOT NULL,
+                        `position` INTEGER NOT NULL,
+                        PRIMARY KEY(`playlistId`, `trackId`, `position`)
+                    )
+                    """.trimIndent()
+                )
+
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloaded_playlist_tracks_playlistId` ON `downloaded_playlist_tracks` (`playlistId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloaded_playlist_tracks_trackId` ON `downloaded_playlist_tracks` (`trackId`)")
+            }
+        }
 
         fun getInstance(context: Context): VictusTuneDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -53,7 +125,10 @@ abstract class VictusTuneDatabase : RoomDatabase() {
                     context.applicationContext,
                     VictusTuneDatabase::class.java,
                     "victustune_database"
-                ).fallbackToDestructiveMigration().build()
+                )
+                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8)
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

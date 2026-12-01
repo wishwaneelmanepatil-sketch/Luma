@@ -3,12 +3,17 @@ package com.victustune.player.playback
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
@@ -25,34 +30,202 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.victustune.player.VictusTuneApp
+import com.victustune.player.audio.EqAudioController
+import com.victustune.player.audio.LoudnessNormalizer
+import com.victustune.player.audio.SpatialAudioController
+import com.victustune.player.audio.dsp.EqAudioProcessor
+import com.victustune.player.audio.dsp.SpatialAudioProcessor
+import com.victustune.player.data.local.datastore.PreferencesManager
 import com.victustune.player.data.model.LoopRegion
 import com.victustune.player.data.remote.extractor.StreamResolver
 import com.victustune.player.playback.LoopSessionCommands.toSessionBundle
 import com.victustune.player.playback.cache.MediaCacheManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 class PlaybackService : MediaSessionService() {
+
+    private data class ManagedPlayer(
+        val exoPlayer: ExoPlayer,
+        val eqProcessor: EqAudioProcessor,
+        val spatialProcessor: SpatialAudioProcessor
+    )
 
     private var mediaSession: MediaSession? = null
     lateinit var player: ExoPlayer
         private set
 
+    private var activeManaged: ManagedPlayer? = null
+    private var handoffManaged: ManagedPlayer? = null
+
     private var currentLoopRegion: LoopRegion = LoopRegion()
     private var loopMessage: PlayerMessage? = null
     private var loopMediaItemIndex: Int = C.INDEX_UNSET
 
+    private var spatialAudioController: SpatialAudioController? = null
+    private var eqAudioController: EqAudioController? = null
+    private var loudnessNormalizer: LoudnessNormalizer? = null
+    private var preferencesManager: PreferencesManager? = null
+
+    private lateinit var audioAttributes: AudioAttributes
+    private lateinit var mediaSourceFactory: DefaultMediaSourceFactory
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var crossfadeSeconds: Int = 0
+    private var crossfadeWatcherJob: Job? = null
+    private var crossfadeJob: Job? = null
+    private var loudnessJob: Job? = null
+
+    @Volatile
+    private var isCrossfading: Boolean = false
+
+    @Volatile
+    private var isPromotingCrossfade: Boolean = false
+
     companion object {
         var equalizerController: EqualizerController = EqualizerController()
         var streamResolver: StreamResolver = StreamResolver()
+        const val EXTRA_LOUDNESS_DB = "extra_loudness_db"
+    }
+
+    private val activePlayerListener = object : Player.Listener {
+        @OptIn(UnstableApi::class)
+        override fun onTracksChanged(tracks: Tracks) {
+            val current = activeManaged ?: return
+            val selectedAudioFormat = extractSelectedAudioFormat(tracks)
+            spatialAudioController?.onActiveTrackChanged(selectedAudioFormat, audioAttributes)
+
+            val metaGain = selectedAudioFormat?.metadata?.let {
+                loudnessNormalizer?.extractGainDbFromMetadata(it)
+            }
+            if (metaGain != null) {
+                eqAudioController?.setLoudnessGainDb(current.eqProcessor, metaGain)
+            }
+        }
+
+        @OptIn(UnstableApi::class)
+        override fun onMetadata(metadata: Metadata) {
+            val current = activeManaged ?: return
+            val gain = loudnessNormalizer?.extractGainDbFromMetadata(metadata) ?: return
+            eqAudioController?.setLoudnessGainDb(current.eqProcessor, gain)
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            clearLoopStateAndSync()
+            if (!isPromotingCrossfade) {
+                cancelCrossfade()
+            }
+            val current = activeManaged ?: return
+            applyTrackLoudnessNormalization(current, mediaItem, current.exoPlayer.currentTracks)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) {
+                if (!isPromotingCrossfade) {
+                    cancelCrossfade()
+                }
+                stopCrossfadeWatcher()
+            } else if (crossfadeSeconds > 0) {
+                ensureCrossfadeWatcher()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if ((playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) &&
+                !isPromotingCrossfade
+            ) {
+                cancelCrossfade()
+            }
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !isPromotingCrossfade) {
+                cancelCrossfade()
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            if (!isPromotingCrossfade &&
+                (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
+            ) {
+                cancelCrossfade()
+            }
+
+            if (reason == Player.DISCONTINUITY_REASON_SEEK &&
+                currentLoopRegion.isValidActive &&
+                newPosition.mediaItemIndex == loopMediaItemIndex
+            ) {
+                val startMs = currentLoopRegion.startMs ?: return
+                val endMs = currentLoopRegion.endMs ?: return
+                if (newPosition.positionMs >= endMs) {
+                    player.seekTo(loopMediaItemIndex, startMs)
+                }
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (!isPromotingCrossfade) {
+                cancelCrossfade()
+            }
+            val cause = error.cause
+            if (cause is HttpDataSource.InvalidResponseCodeException &&
+                (cause.responseCode == 403 || cause.responseCode == 410)
+            ) {
+                val currentMediaItem = player.currentMediaItem
+                val currentUri = currentMediaItem?.localConfiguration?.uri
+                val videoId = if (currentUri?.scheme == "stream") {
+                    currentUri.host ?: currentUri.schemeSpecificPart.removePrefix("//")
+                } else {
+                    currentMediaItem?.mediaId
+                }
+
+                if (!videoId.isNullOrEmpty()) {
+                    streamResolver.invalidate(videoId)
+                    player.prepare()
+                    player.play()
+                    return
+                }
+            }
+
+            if (player.hasNextMediaItem()) {
+                player.seekToNextMediaItem()
+                player.prepare()
+                player.play()
+            }
+        }
     }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
 
-        val audioAttributes = AudioAttributes.Builder()
+        val appContainer = (applicationContext as? VictusTuneApp)?.container
+        spatialAudioController = appContainer?.spatialAudioController
+        eqAudioController = appContainer?.eqAudioController
+        loudnessNormalizer = appContainer?.loudnessNormalizer
+        preferencesManager = appContainer?.preferencesManager
+        spatialAudioController?.start()
+
+        audioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .setUsage(C.USAGE_MEDIA)
+            .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
             .build()
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
@@ -68,11 +241,34 @@ class PlaybackService : MediaSessionService() {
                     val uri = dataSpec.uri
                     if (uri.scheme == "stream") {
                         val videoId = uri.host ?: uri.schemeSpecificPart.removePrefix("//")
+                        val localEntity = runBlocking {
+                            appContainer?.database?.downloadedTrackDao()?.getTrackSync(videoId)
+                        }
+                        val localAudioPath = localEntity?.localAudioPath?.takeIf { it.isNotBlank() }
+                        if (localAudioPath != null) {
+                            val localUri = when {
+                                localAudioPath.startsWith("content://") || localAudioPath.startsWith("file://") ->
+                                    Uri.parse(localAudioPath)
+                                else -> {
+                                    val file = java.io.File(localAudioPath)
+                                    if (file.exists()) Uri.fromFile(file) else null
+                                }
+                            }
+                            if (localUri != null) {
+                                return dataSpec.buildUpon()
+                                    .setUri(localUri)
+                                    .build()
+                            }
+                        }
+
+                        if (appContainer?.networkMonitor?.isOnline?.value == false) {
+                            throw java.io.IOException("Track is not cached for offline playback")
+                        }
+
                         val resolvedUrl = runBlocking {
                             try {
                                 streamResolver.resolveStreamUrl(videoId)
                             } catch (e: Exception) {
-                                // If first attempt failed (e.g. expired cache), invalidate and retry once
                                 streamResolver.invalidate(videoId)
                                 streamResolver.resolveStreamUrl(videoId)
                             }
@@ -96,81 +292,38 @@ class PlaybackService : MediaSessionService() {
         val downloadCacheFactory = CacheDataSource.Factory()
             .setCache(downloadCache)
             .setUpstreamDataSourceFactory(streamingCacheFactory)
-            .setCacheWriteDataSinkFactory(null) // Read-only! Downloaded songs are written by DownloadManager
+            .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
         val defaultDataSourceFactory = DefaultDataSource.Factory(this, downloadCacheFactory)
-        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+        mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(defaultDataSourceFactory)
 
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttributes, true) // Handles audio focus automatically
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .build()
+        val initialManaged = createManagedPlayer(
+            handleAudioFocus = true,
+            eqProc = eqAudioController?.createProcessor() ?: EqAudioProcessor(preferFloatOutput = true),
+            spatialProc = spatialAudioController?.createProcessor()
+                ?: appContainer?.spatialAudioProcessor
+                ?: SpatialAudioProcessor(preferFloatOutput = true)
+        )
+        activeManaged = initialManaged
+        player = initialManaged.exoPlayer
+        player.addListener(activePlayerListener)
 
-        player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    equalizerController.attachAudioSession(audioSessionId)
-                }
-            }
-
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                clearLoopStateAndSync()
-            }
-
-            override fun onPositionDiscontinuity(
-                oldPosition: Player.PositionInfo,
-                newPosition: Player.PositionInfo,
-                reason: Int
-            ) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK &&
-                    currentLoopRegion.isValidActive &&
-                    newPosition.mediaItemIndex == loopMediaItemIndex
-                ) {
-                    val startMs = currentLoopRegion.startMs ?: return
-                    val endMs = currentLoopRegion.endMs ?: return
-                    if (newPosition.positionMs >= endMs) {
-                        player.seekTo(loopMediaItemIndex, startMs)
+        // Observe Crossfade setting cleanly in service scope
+        preferencesManager?.let { prefs ->
+            serviceScope.launch {
+                prefs.soundStudioSettingsFlow.collectLatest { studio ->
+                    val newSec = studio.crossfadeSeconds.coerceIn(0, 12)
+                    crossfadeSeconds = newSec
+                    if (newSec <= 0) {
+                        cancelCrossfade()
+                        stopCrossfadeWatcher()
+                    } else if (player.isPlaying) {
+                        ensureCrossfadeWatcher()
                     }
                 }
             }
-
-            override fun onPlayerError(error: PlaybackException) {
-                val cause = error.cause
-                if (cause is HttpDataSource.InvalidResponseCodeException &&
-                    (cause.responseCode == 403 || cause.responseCode == 410)
-                ) {
-                    val currentMediaItem = player.currentMediaItem
-                    val currentUri = currentMediaItem?.localConfiguration?.uri
-                    val videoId = if (currentUri?.scheme == "stream") {
-                        currentUri.host ?: currentUri.schemeSpecificPart.removePrefix("//")
-                    } else {
-                        currentMediaItem?.mediaId
-                    }
-
-                    if (!videoId.isNullOrEmpty()) {
-                        streamResolver.invalidate(videoId)
-                        player.prepare()
-                        player.play()
-                        return
-                    }
-                }
-
-                // If playback error occurs on current track, gracefully advance to next track if available
-                if (player.hasNextMediaItem()) {
-                    player.seekToNextMediaItem()
-                    player.prepare()
-                    player.play()
-                }
-            }
-        })
-
-        // Initial audio session attachment if already set
-        if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-            equalizerController.attachAudioSession(player.audioSessionId)
         }
 
         mediaSession = MediaSession.Builder(this, player)
@@ -235,11 +388,299 @@ class PlaybackService : MediaSessionService() {
     }
 
     @OptIn(UnstableApi::class)
+    private fun createManagedPlayer(
+        handleAudioFocus: Boolean,
+        eqProc: EqAudioProcessor = eqAudioController?.createProcessor() ?: EqAudioProcessor(true),
+        spatialProc: SpatialAudioProcessor = spatialAudioController?.createProcessor() ?: SpatialAudioProcessor(true)
+    ): ManagedPlayer {
+        val renderersFactory = HiResRenderersFactory(this, eqProc, spatialProc)
+        val exo = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audioAttributes, handleAudioFocus)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        return ManagedPlayer(exo, eqProc, spatialProc)
+    }
+
+    private fun releaseManagedPlayer(managed: ManagedPlayer?) {
+        if (managed == null) return
+        eqAudioController?.unregisterProcessor(managed.eqProcessor)
+        spatialAudioController?.unregisterProcessor(managed.spatialProcessor)
+        try {
+            managed.exoPlayer.release()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun ensureCrossfadeWatcher() {
+        if (crossfadeWatcherJob?.isActive == true || crossfadeSeconds <= 0) return
+        crossfadeWatcherJob = serviceScope.launch {
+            while (isActive && crossfadeSeconds > 0) {
+                val outgoing = activeManaged
+                if (outgoing != null &&
+                    !isCrossfading &&
+                    outgoing.exoPlayer.isPlaying &&
+                    outgoing.exoPlayer.playbackState == Player.STATE_READY &&
+                    !currentLoopRegion.isValidActive &&
+                    outgoing.exoPlayer.repeatMode != Player.REPEAT_MODE_ONE
+                ) {
+                    val dur = outgoing.exoPlayer.duration
+                    val pos = outgoing.exoPlayer.currentPosition
+                    val crossMs = crossfadeSeconds * 1000L
+                    if (dur > crossMs + 2000L && pos >= 0L) {
+                        val remaining = dur - pos
+                        if (remaining in 250L..crossMs) {
+                            val timeline = outgoing.exoPlayer.currentTimeline
+                            val curIdx = outgoing.exoPlayer.currentMediaItemIndex
+                            val nextIdx = if (!timeline.isEmpty && curIdx != C.INDEX_UNSET) {
+                                timeline.getNextWindowIndex(
+                                    curIdx,
+                                    outgoing.exoPlayer.repeatMode,
+                                    outgoing.exoPlayer.shuffleModeEnabled
+                                )
+                            } else {
+                                C.INDEX_UNSET
+                            }
+                            if (nextIdx != C.INDEX_UNSET && nextIdx < outgoing.exoPlayer.mediaItemCount) {
+                                startEqualPowerCrossfade(outgoing, nextIdx, crossMs)
+                            }
+                        }
+                    }
+                }
+                delay(150L)
+            }
+        }
+    }
+
+    private fun stopCrossfadeWatcher() {
+        crossfadeWatcherJob?.cancel()
+        crossfadeWatcherJob = null
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun startEqualPowerCrossfade(
+        outgoing: ManagedPlayer,
+        nextIndex: Int,
+        requestedFadeMs: Long
+    ) {
+        if (isCrossfading) return
+        isCrossfading = true
+        crossfadeJob?.cancel()
+        crossfadeJob = serviceScope.launch {
+            var incoming: ManagedPlayer? = null
+            try {
+                val outExo = outgoing.exoPlayer
+                val itemCount = outExo.mediaItemCount
+                if (nextIndex !in 0 until itemCount) {
+                    isCrossfading = false
+                    return@launch
+                }
+
+                val items = ArrayList<MediaItem>(itemCount)
+                for (i in 0 until itemCount) {
+                    items.add(outExo.getMediaItemAt(i))
+                }
+
+                val nextItem = items[nextIndex]
+                val preResolvedGain = resolveItemLoudnessSyncOrPrefetch(nextItem)
+
+                incoming = createManagedPlayer(handleAudioFocus = false)
+                handoffManaged = incoming
+                preResolvedGain?.let { gainDb ->
+                    eqAudioController?.setLoudnessGainDb(incoming.eqProcessor, gainDb)
+                }
+
+                val inExo = incoming.exoPlayer
+                inExo.volume = 0f
+                inExo.repeatMode = outExo.repeatMode
+                inExo.shuffleModeEnabled = outExo.shuffleModeEnabled
+                inExo.playbackParameters = outExo.playbackParameters
+                inExo.setMediaItems(items, nextIndex, 0L)
+                inExo.prepare()
+
+                val prepareStartMs = SystemClock.elapsedRealtime()
+                while (isActive &&
+                    inExo.playbackState == Player.STATE_BUFFERING &&
+                    SystemClock.elapsedRealtime() - prepareStartMs < 8_000L
+                ) {
+                    if (!outExo.isPlaying || currentLoopRegion.isValidActive || crossfadeSeconds <= 0) {
+                        cancelCrossfade()
+                        return@launch
+                    }
+                    delay(25L)
+                }
+
+                if (inExo.playbackState != Player.STATE_READY || !outExo.isPlaying) {
+                    cancelCrossfade()
+                    return@launch
+                }
+
+                val remNow = (outExo.duration - outExo.currentPosition - 80L).coerceAtLeast(350L)
+                val effectiveFadeMs = minOf(requestedFadeMs, remNow).coerceAtLeast(350L)
+
+                // Re-apply loudness normalization for incoming track cleanly if async fetch finished
+                applyTrackLoudnessNormalization(incoming, nextItem, inExo.currentTracks)
+
+                inExo.play()
+                val fadeStartMs = SystemClock.elapsedRealtime()
+                while (isActive) {
+                    if (currentLoopRegion.isValidActive || crossfadeSeconds <= 0 || !outExo.isPlaying) {
+                        cancelCrossfade()
+                        return@launch
+                    }
+                    val elapsed = SystemClock.elapsedRealtime() - fadeStartMs
+                    val progress = (elapsed.toFloat() / effectiveFadeMs.toFloat()).coerceIn(0f, 1f)
+                    val angle = (progress * (PI / 2.0)).toFloat()
+                    outExo.volume = cos(angle)
+                    inExo.volume = sin(angle)
+                    if (progress >= 1f) break
+                    delay(20L)
+                }
+
+                // Promote incoming ExoPlayer seamlessly onto active MediaSession
+                isPromotingCrossfade = true
+                outExo.removeListener(activePlayerListener)
+                inExo.addListener(activePlayerListener)
+
+                inExo.volume = 1f
+                outExo.volume = 0f
+                outExo.setAudioAttributes(audioAttributes, false)
+                outExo.stop()
+                inExo.setAudioAttributes(audioAttributes, true)
+
+                activeManaged = incoming
+                player = inExo
+                handoffManaged = null
+                mediaSession?.setPlayer(inExo)
+
+                val selectedAudioFormat = extractSelectedAudioFormat(inExo.currentTracks)
+                spatialAudioController?.onActiveTrackChanged(selectedAudioFormat, audioAttributes)
+                applyTrackLoudnessNormalization(incoming, inExo.currentMediaItem, inExo.currentTracks)
+
+                releaseManagedPlayer(outgoing)
+                isPromotingCrossfade = false
+                isCrossfading = false
+                crossfadeJob = null
+            } catch (_: Throwable) {
+                isPromotingCrossfade = false
+                if (handoffManaged === incoming) {
+                    releaseManagedPlayer(incoming)
+                    handoffManaged = null
+                }
+                activeManaged?.exoPlayer?.volume = 1f
+                isCrossfading = false
+            }
+        }
+    }
+
+    private fun cancelCrossfade() {
+        if (isPromotingCrossfade) return
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        handoffManaged?.let { pending ->
+            try {
+                pending.exoPlayer.stop()
+            } catch (_: Throwable) {
+            }
+            releaseManagedPlayer(pending)
+            handoffManaged = null
+        }
+        activeManaged?.exoPlayer?.volume = 1f
+        isCrossfading = false
+    }
+
+    private fun extractSelectedAudioFormat(tracks: Tracks): Format? {
+        for (group in tracks.groups) {
+            if (group.type == C.TRACK_TYPE_AUDIO) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        return group.getTrackFormat(i)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun resolveItemLoudnessSyncOrPrefetch(mediaItem: MediaItem?): Float? {
+        if (mediaItem == null) return null
+        val extras = mediaItem.mediaMetadata.extras
+        if (extras != null && extras.containsKey(EXTRA_LOUDNESS_DB)) {
+            return LoudnessNormalizer.computeYoutubeNormalizationGainDb(extras.getFloat(EXTRA_LOUDNESS_DB))
+        }
+        val uri = mediaItem.localConfiguration?.uri
+        if (uri?.scheme == "stream") {
+            val vid = uri.host ?: uri.schemeSpecificPart.removePrefix("//")
+            return loudnessNormalizer?.getCachedGainDb("yt:$vid")
+        }
+        return null
+    }
+
+    private fun applyTrackLoudnessNormalization(
+        managed: ManagedPlayer,
+        mediaItem: MediaItem?,
+        tracks: Tracks?
+    ) {
+        val norm = loudnessNormalizer
+        val eqCtrl = eqAudioController
+        if (norm == null || eqCtrl == null) return
+
+        // Reset to unity gain first cleanly so previous track's boost/cut doesn't linger
+        eqCtrl.setLoudnessGainDb(managed.eqProcessor, 0f)
+        if (mediaItem == null) return
+
+        // 1. Check MediaItem extras (`EXTRA_LOUDNESS_DB`)
+        val extras = mediaItem.mediaMetadata.extras
+        if (extras != null && extras.containsKey(EXTRA_LOUDNESS_DB)) {
+            val db = extras.getFloat(EXTRA_LOUDNESS_DB)
+            eqCtrl.setLoudnessGainDb(
+                managed.eqProcessor,
+                LoudnessNormalizer.computeYoutubeNormalizationGainDb(db)
+            )
+            return
+        }
+
+        // 2. Check embedded ReplayGain / R128 metadata on local files
+        val selectedFormat = tracks?.let { extractSelectedAudioFormat(it) }
+        val metaGain = selectedFormat?.metadata?.let { norm.extractGainDbFromMetadata(it) }
+        if (metaGain != null) {
+            eqCtrl.setLoudnessGainDb(managed.eqProcessor, metaGain)
+            return
+        }
+
+        // 3. Remote YouTube Music stream: resolve InnerTube `/player` loudnessDb asynchronously
+        val uri = mediaItem.localConfiguration?.uri
+        val videoId = if (uri?.scheme == "stream") {
+            uri.host ?: uri.schemeSpecificPart.removePrefix("//")
+        } else {
+            mediaItem.mediaId.takeIf { it.isNotBlank() && uri?.scheme != "content" && uri?.scheme != "file" }
+        }
+        if (videoId.isNullOrBlank()) return
+
+        norm.getCachedGainDb("yt:$videoId")?.let { cachedGain ->
+            eqCtrl.setLoudnessGainDb(managed.eqProcessor, cachedGain)
+            return
+        }
+
+        val expectedMediaId = mediaItem.mediaId
+        loudnessJob?.cancel()
+        loudnessJob = serviceScope.launch {
+            val resolvedGain = norm.resolveYoutubeNormalizationGainDb(videoId)
+            val currentMedia = managed.exoPlayer.currentMediaItem
+            if (currentMedia?.mediaId == expectedMediaId) {
+                eqCtrl.setLoudnessGainDb(managed.eqProcessor, resolvedGain)
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     private fun applyLoopState(updated: LoopRegion) {
         currentLoopRegion = updated
         cancelLoopMessage()
 
         if (updated.isValidActive) {
+            cancelCrossfade()
             val startMs = updated.startMs ?: return
             val endMs = updated.endMs ?: return
             val activeIndex = player.currentMediaItemIndex
@@ -257,7 +698,6 @@ class PlaybackService : MediaSessionService() {
                     .setDeleteAfterDelivery(false)
                     .send()
 
-                // If playback or seek is already past endMs when loop activates, wrap immediately to startMs
                 if (player.currentPosition >= endMs) {
                     player.seekTo(activeIndex, startMs)
                 }
@@ -288,20 +728,27 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+        val currentPlayer = mediaSession?.player
+        if (currentPlayer == null || !currentPlayer.playWhenReady || currentPlayer.mediaItemCount == 0) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
+        stopCrossfadeWatcher()
+        cancelCrossfade()
+        loudnessJob?.cancel()
         cancelLoopMessage()
+        serviceScope.cancel()
+        activeManaged?.exoPlayer?.removeListener(activePlayerListener)
         mediaSession?.run {
-            player.release()
             release()
             mediaSession = null
         }
-        equalizerController.release()
+        releaseManagedPlayer(activeManaged)
+        activeManaged = null
+        spatialAudioController?.stop()
+        spatialAudioController = null
         super.onDestroy()
     }
 }

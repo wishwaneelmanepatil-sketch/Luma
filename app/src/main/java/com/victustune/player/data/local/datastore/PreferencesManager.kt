@@ -4,7 +4,18 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import com.victustune.player.data.audio.EqPresets
+import com.victustune.player.data.audio.EqSettings
+import com.victustune.player.data.audio.SoundStudioSettings
+import com.victustune.player.data.audio.SpatialAudioSettings
+import com.victustune.player.data.audio.SpatialPreset
+import com.victustune.player.data.model.AppearancePreferences
 import com.victustune.player.data.model.AudioQuality
+import com.victustune.player.data.model.FluidMotionSpeed
+import com.victustune.player.data.model.GlassRefractionIntensity
+import com.victustune.player.data.model.LiquidGlassMode
+import com.victustune.player.data.model.LyricsAlignmentOption
+import com.victustune.player.data.model.LyricsFontSizePreset
 import com.victustune.player.data.model.RepeatMode
 import com.victustune.player.data.model.SliderColorMode
 import com.victustune.player.data.model.SliderPreferences
@@ -38,6 +49,31 @@ class PreferencesManager(private val context: Context) {
         val SLIDER_STYLE = stringPreferencesKey("slider_style")
         val SLIDER_COLOR_MODE = stringPreferencesKey("slider_color_mode")
         val SHOW_SLIDER_THUMB = booleanPreferencesKey("show_slider_thumb")
+        val LIQUID_GLASS_MODE = stringPreferencesKey("liquid_glass_mode")
+        val SPATIAL_ENABLED = booleanPreferencesKey("spatial_enabled")
+        val SPATIAL_PRESET = stringPreferencesKey("spatial_preset")
+        val SPATIAL_WIDTH = floatPreferencesKey("spatial_width")
+        val SPATIAL_CROSSFEED = floatPreferencesKey("spatial_crossfeed")
+        val SPATIAL_ROOM_DEPTH = floatPreferencesKey("spatial_room_depth")
+        val SPATIAL_AUTO_BYPASS_SPEAKER = booleanPreferencesKey("spatial_auto_bypass_speaker")
+        val SPATIAL_BIT_PERFECT_USB = booleanPreferencesKey("spatial_bit_perfect_usb")
+        val EQ_10_ENABLED = booleanPreferencesKey("eq10_enabled")
+        val EQ_10_PRESET_ID = stringPreferencesKey("eq10_preset_id")
+        val EQ_10_BANDS = stringPreferencesKey("eq10_bands")
+        val LOUDNESS_NORM_ENABLED = booleanPreferencesKey("loudness_norm_enabled")
+        val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
+        val CELLULAR_DATA_SAVER = booleanPreferencesKey("cellular_data_saver")
+        val GLASS_INTENSITY = stringPreferencesKey("glass_intensity")
+        val DYNAMIC_ALBUM_COLORS = booleanPreferencesKey("dynamic_album_colors")
+        val FALLBACK_ACCENT_ARGB = longPreferencesKey("fallback_accent_argb")
+        val FLUID_BG_ENABLED = booleanPreferencesKey("fluid_bg_enabled")
+        val FLUID_MOTION_SPEED = stringPreferencesKey("fluid_motion_speed")
+        val SHOW_DOCK_LABELS = booleanPreferencesKey("show_dock_labels")
+        val COMPACT_MINI_PLAYER = booleanPreferencesKey("compact_mini_player")
+        val HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
+        val LYRICS_DEPTH_BLUR = booleanPreferencesKey("lyrics_depth_blur")
+        val LYRICS_FONT_SIZE = stringPreferencesKey("lyrics_font_size")
+        val LYRICS_ALIGNMENT = stringPreferencesKey("lyrics_alignment")
     }
 
     val downloadQualityFlow: Flow<String> = context.dataStore.data.map { preferences ->
@@ -195,5 +231,277 @@ class PreferencesManager(private val context: Context) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.SHOW_SLIDER_THUMB] = show
         }
+    }
+
+    val liquidGlassModeFlow: Flow<LiquidGlassMode> = context.dataStore.data.map { preferences ->
+        val raw = preferences[PreferencesKeys.LIQUID_GLASS_MODE] ?: LiquidGlassMode.CLEAR.name
+        try {
+            LiquidGlassMode.valueOf(raw)
+        } catch (_: Exception) {
+            LiquidGlassMode.CLEAR
+        }
+    }
+
+    suspend fun setLiquidGlassMode(mode: LiquidGlassMode) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.LIQUID_GLASS_MODE] = mode.name
+        }
+    }
+
+    val spatialSettingsFlow: Flow<SpatialAudioSettings> = context.dataStore.data.map { preferences ->
+        val enabled = preferences[PreferencesKeys.SPATIAL_ENABLED] ?: false
+        val presetName = preferences[PreferencesKeys.SPATIAL_PRESET] ?: SpatialPreset.NATURAL_STAGE.name
+        val preset = try {
+            SpatialPreset.valueOf(presetName)
+        } catch (_: Exception) {
+            SpatialPreset.NATURAL_STAGE
+        }
+        val width = preferences[PreferencesKeys.SPATIAL_WIDTH] ?: preset.width
+        val crossfeed = preferences[PreferencesKeys.SPATIAL_CROSSFEED] ?: preset.crossfeed
+        val roomDepth = preferences[PreferencesKeys.SPATIAL_ROOM_DEPTH] ?: preset.roomDepth
+        val autoBypass = preferences[PreferencesKeys.SPATIAL_AUTO_BYPASS_SPEAKER] ?: true
+        val bitPerfectUsb = preferences[PreferencesKeys.SPATIAL_BIT_PERFECT_USB] ?: false
+
+        SpatialAudioSettings(
+            enabled = enabled,
+            preset = preset,
+            width = width,
+            crossfeed = crossfeed,
+            roomDepth = roomDepth,
+            autoBypassOnSpeaker = autoBypass,
+            bitPerfectUsb = bitPerfectUsb
+        ).sanitized()
+    }
+
+    suspend fun setSpatialEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.SPATIAL_ENABLED] = enabled
+            if (enabled) {
+                val currentName = preferences[PreferencesKeys.SPATIAL_PRESET]
+                if (currentName == null || currentName == SpatialPreset.OFF.name) {
+                    val def = SpatialPreset.NATURAL_STAGE
+                    preferences[PreferencesKeys.SPATIAL_PRESET] = def.name
+                    preferences[PreferencesKeys.SPATIAL_WIDTH] = def.width
+                    preferences[PreferencesKeys.SPATIAL_CROSSFEED] = def.crossfeed
+                    preferences[PreferencesKeys.SPATIAL_ROOM_DEPTH] = def.roomDepth
+                }
+            }
+        }
+    }
+
+    suspend fun selectSpatialPreset(preset: SpatialPreset) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.SPATIAL_PRESET] = preset.name
+            if (preset == SpatialPreset.OFF) {
+                preferences[PreferencesKeys.SPATIAL_ENABLED] = false
+            } else {
+                preferences[PreferencesKeys.SPATIAL_ENABLED] = true
+                if (preset != SpatialPreset.CUSTOM) {
+                    preferences[PreferencesKeys.SPATIAL_WIDTH] = preset.width
+                    preferences[PreferencesKeys.SPATIAL_CROSSFEED] = preset.crossfeed
+                    preferences[PreferencesKeys.SPATIAL_ROOM_DEPTH] = preset.roomDepth
+                }
+            }
+        }
+    }
+
+    suspend fun updateCustomSpatialParams(
+        width: Float,
+        crossfeed: Float,
+        roomDepth: Float
+    ) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.SPATIAL_ENABLED] = true
+            preferences[PreferencesKeys.SPATIAL_PRESET] = SpatialPreset.CUSTOM.name
+            preferences[PreferencesKeys.SPATIAL_WIDTH] = width.coerceIn(0f, 1f)
+            preferences[PreferencesKeys.SPATIAL_CROSSFEED] = crossfeed.coerceIn(0f, 1f)
+            preferences[PreferencesKeys.SPATIAL_ROOM_DEPTH] = roomDepth.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun setAutoBypassOnSpeaker(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.SPATIAL_AUTO_BYPASS_SPEAKER] = enabled
+        }
+    }
+
+    suspend fun setBitPerfectUsb(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.SPATIAL_BIT_PERFECT_USB] = enabled
+        }
+    }
+
+    val soundStudioSettingsFlow: Flow<SoundStudioSettings> = context.dataStore.data.map { preferences ->
+        val eqEnabled = preferences[PreferencesKeys.EQ_10_ENABLED] ?: false
+        val presetId = preferences[PreferencesKeys.EQ_10_PRESET_ID] ?: "flat"
+        val rawBands = preferences[PreferencesKeys.EQ_10_BANDS]
+        val parsedBands = rawBands?.split(",")
+            ?.mapNotNull { it.trim().toFloatOrNull() }
+            ?.takeIf { it.size == EqPresets.BAND_COUNT }
+            ?: (EqPresets.findById(presetId)?.bandsDb ?: EqPresets.FLAT_BANDS)
+
+        val loudnessEnabled = preferences[PreferencesKeys.LOUDNESS_NORM_ENABLED] ?: true
+        val crossfadeSec = (preferences[PreferencesKeys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 12)
+        val dataSaver = preferences[PreferencesKeys.CELLULAR_DATA_SAVER] ?: false
+
+        SoundStudioSettings(
+            eqSettings = EqSettings(
+                enabled = eqEnabled,
+                presetId = presetId,
+                bandsDb = parsedBands
+            ).sanitized(),
+            loudnessNormalizationEnabled = loudnessEnabled,
+            crossfadeSeconds = crossfadeSec,
+            cellularDataSaver = dataSaver
+        )
+    }
+
+    suspend fun setEq10Enabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.EQ_10_ENABLED] = enabled
+        }
+    }
+
+    suspend fun selectEq10Preset(presetId: String) {
+        val profile = EqPresets.findById(presetId) ?: EqPresets.generalProfiles.first()
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.EQ_10_ENABLED] = profile.id != "flat" ||
+                (preferences[PreferencesKeys.EQ_10_ENABLED] ?: false)
+            preferences[PreferencesKeys.EQ_10_PRESET_ID] = profile.id
+            preferences[PreferencesKeys.EQ_10_BANDS] = profile.bandsDb.joinToString(",")
+        }
+    }
+
+    suspend fun setEq10CustomBands(bandsDb: List<Float>) {
+        val sanitized = if (bandsDb.size == EqPresets.BAND_COUNT) {
+            bandsDb.map { it.coerceIn(EqPresets.MIN_GAIN_DB, EqPresets.MAX_GAIN_DB) }
+        } else {
+            EqPresets.FLAT_BANDS
+        }
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.EQ_10_ENABLED] = true
+            preferences[PreferencesKeys.EQ_10_PRESET_ID] = EqPresets.CUSTOM_ID
+            preferences[PreferencesKeys.EQ_10_BANDS] = sanitized.joinToString(",")
+        }
+    }
+
+    suspend fun resetEq10ToFlat() {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.EQ_10_PRESET_ID] = "flat"
+            preferences[PreferencesKeys.EQ_10_BANDS] = EqPresets.FLAT_BANDS.joinToString(",")
+        }
+    }
+
+    suspend fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.LOUDNESS_NORM_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setCrossfadeSeconds(seconds: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.CROSSFADE_SECONDS] = seconds.coerceIn(0, 12)
+        }
+    }
+
+    suspend fun setCellularDataSaver(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.CELLULAR_DATA_SAVER] = enabled
+        }
+    }
+
+    val appearancePreferencesFlow: Flow<AppearancePreferences> = context.dataStore.data.map { preferences ->
+        val mode = try {
+            LiquidGlassMode.valueOf(preferences[PreferencesKeys.LIQUID_GLASS_MODE] ?: LiquidGlassMode.CLEAR.name)
+        } catch (_: Exception) {
+            LiquidGlassMode.CLEAR
+        }
+        val intensity = try {
+            GlassRefractionIntensity.valueOf(
+                preferences[PreferencesKeys.GLASS_INTENSITY] ?: GlassRefractionIntensity.BALANCED.name
+            )
+        } catch (_: Exception) {
+            GlassRefractionIntensity.BALANCED
+        }
+        val speed = try {
+            FluidMotionSpeed.valueOf(
+                preferences[PreferencesKeys.FLUID_MOTION_SPEED] ?: FluidMotionSpeed.NORMAL.name
+            )
+        } catch (_: Exception) {
+            FluidMotionSpeed.NORMAL
+        }
+        val fontSize = try {
+            LyricsFontSizePreset.valueOf(
+                preferences[PreferencesKeys.LYRICS_FONT_SIZE] ?: LyricsFontSizePreset.DEFAULT.name
+            )
+        } catch (_: Exception) {
+            LyricsFontSizePreset.DEFAULT
+        }
+        val alignment = try {
+            LyricsAlignmentOption.valueOf(
+                preferences[PreferencesKeys.LYRICS_ALIGNMENT] ?: LyricsAlignmentOption.LEFT.name
+            )
+        } catch (_: Exception) {
+            LyricsAlignmentOption.LEFT
+        }
+
+        AppearancePreferences(
+            liquidGlassMode = mode,
+            glassIntensity = intensity,
+            dynamicAlbumColors = preferences[PreferencesKeys.DYNAMIC_ALBUM_COLORS] ?: true,
+            fallbackAccentArgb = preferences[PreferencesKeys.FALLBACK_ACCENT_ARGB] ?: 0xFF7C3AEDL,
+            fluidBackgroundEnabled = preferences[PreferencesKeys.FLUID_BG_ENABLED] ?: true,
+            fluidMotionSpeed = speed,
+            showDockLabels = preferences[PreferencesKeys.SHOW_DOCK_LABELS] ?: true,
+            compactMiniPlayer = preferences[PreferencesKeys.COMPACT_MINI_PLAYER] ?: false,
+            hapticFeedbackEnabled = preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] ?: true,
+            lyricsDepthBlurEnabled = preferences[PreferencesKeys.LYRICS_DEPTH_BLUR] ?: true,
+            lyricsFontSize = fontSize,
+            lyricsAlignment = alignment
+        )
+    }
+
+    suspend fun setGlassIntensity(intensity: GlassRefractionIntensity) {
+        context.dataStore.edit { it[PreferencesKeys.GLASS_INTENSITY] = intensity.name }
+    }
+
+    suspend fun setDynamicAlbumColors(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.DYNAMIC_ALBUM_COLORS] = enabled }
+    }
+
+    suspend fun setFallbackAccentArgb(argb: Long) {
+        context.dataStore.edit { it[PreferencesKeys.FALLBACK_ACCENT_ARGB] = argb }
+    }
+
+    suspend fun setFluidBackgroundEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.FLUID_BG_ENABLED] = enabled }
+    }
+
+    suspend fun setFluidMotionSpeed(speed: FluidMotionSpeed) {
+        context.dataStore.edit { it[PreferencesKeys.FLUID_MOTION_SPEED] = speed.name }
+    }
+
+    suspend fun setShowDockLabels(show: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.SHOW_DOCK_LABELS] = show }
+    }
+
+    suspend fun setCompactMiniPlayer(compact: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.COMPACT_MINI_PLAYER] = compact }
+    }
+
+    suspend fun setHapticFeedbackEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] = enabled }
+    }
+
+    suspend fun setLyricsDepthBlurEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.LYRICS_DEPTH_BLUR] = enabled }
+    }
+
+    suspend fun setLyricsFontSize(size: LyricsFontSizePreset) {
+        context.dataStore.edit { it[PreferencesKeys.LYRICS_FONT_SIZE] = size.name }
+    }
+
+    suspend fun setLyricsAlignment(alignment: LyricsAlignmentOption) {
+        context.dataStore.edit { it[PreferencesKeys.LYRICS_ALIGNMENT] = alignment.name }
     }
 }

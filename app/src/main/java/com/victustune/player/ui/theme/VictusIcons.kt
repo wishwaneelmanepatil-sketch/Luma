@@ -1216,4 +1216,133 @@ object VictusIcons {
             }.build()
             return _graphicEq!!
         }
+
+    private var _spatialAudio: ImageVector? = null
+    val SpatialAudio: ImageVector
+        get() {
+            if (_spatialAudio != null) return _spatialAudio!!
+            _spatialAudio = ImageVector.Builder(
+                name = "SpatialAudio",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                // Center head / listener focal circle
+                moveTo(10f, 13f)
+                curveToRelative(-2.21f, 0f, -4f, -1.79f, -4f, -4f)
+                reflectiveCurveToRelative(1.79f, -4f, 4f, -4f)
+                reflectiveCurveToRelative(4f, 1.79f, 4f, 4f)
+                reflectiveCurveToRelative(-1.79f, 4f, -4f, 4f)
+                close()
+                // Listener shoulders arc
+                moveTo(10f, 15f)
+                curveToRelative(2.67f, 0f, 8f, 1.34f, 8f, 4f)
+                verticalLineToRelative(2f)
+                horizontalLineTo(2f)
+                verticalLineToRelative(-2f)
+                curveToRelative(0f, -2.66f, 5.33f, -4f, 8f, -4f)
+                close()
+                // Inner spatial wave arc
+                moveTo(16.39f, 5.56f)
+                curveToRelative(0.8f, 0.94f, 1.24f, 2.13f, 1.24f, 3.44f)
+                curveToRelative(0f, 1.31f, -0.44f, 2.5f, -1.24f, 3.44f)
+                lineToRelative(1.42f, 1.42f)
+                curveToRelative(1.17f, -1.32f, 1.82f, -3.02f, 1.82f, -4.86f)
+                curveToRelative(0f, -1.84f, -0.65f, -3.54f, -1.82f, -4.86f)
+                lineToRelative(-1.42f, 1.42f)
+                close()
+                // Outer spatial wave arc
+                moveTo(19.22f, 2.73f)
+                lineToRelative(-1.41f, 1.41f)
+                curveToRelative(1.37f, 1.36f, 2.19f, 3.21f, 2.19f, 5.26f)
+                curveToRelative(0f, 2.05f, -0.82f, 3.9f, -2.19f, 5.26f)
+                lineToRelative(1.41f, 1.41f)
+                curveToRelative(1.73f, -1.73f, 2.78f, -4.09f, 2.78f, -6.67f)
+                curveToRelative(0f, -2.58f, -1.05f, -4.94f, -2.78f, -6.67f)
+                close()
+            }.build()
+            return _spatialAudio!!
+        }
+
+    private var _cloudOff: ImageVector? = null
+    val CloudOff: ImageVector
+        get() {
+            if (_cloudOff != null) return _cloudOff!!
+            _cloudOff = ImageVector.Builder(
+                name = "CloudOff",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                moveTo(19.35f, 10.04f)
+                curveTo(18.67f, 6.59f, 15.64f, 4f, 12f, 4f)
+                curveToRelative(-1.48f, 0f, -2.85f, 0.43f, -4.01f, 1.17f)
+                lineToRelative(1.46f, 1.46f)
+                curveTo(10.21f, 6.23f, 11.08f, 6f, 12f, 6f)
+                curveToRelative(3.04f, 0f, 5.5f, 2.46f, 5.5f, 5.5f)
+                verticalLineToRelative(0.5f)
+                horizontalLineTo(19f)
+                curveToRelative(1.66f, 0f, 3f, 1.34f, 3f, 3f)
+                curveToRelative(0f, 1.13f, -0.64f, 2.11f, -1.56f, 2.62f)
+                lineToRelative(1.45f, 1.45f)
+                curveTo(23.16f, 18.16f, 24f, 16.68f, 24f, 15f)
+                curveToRelative(0f, -2.64f, -2.05f, -4.78f, -4.65f, -4.96f)
+                close()
+                moveTo(3f, 5.27f)
+                lineToRelative(2.75f, 2.74f)
+                curveTo(2.56f, 8.15f, 0f, 10.77f, 0f, 14f)
+                curveToRelative(0f, 3.31f, 2.69f, 6f, 6f, 6f)
+                horizontalLineToRelative(11.73f)
+                lineToRelative(2f, 2f)
+                lineTo(21f, 20.73f)
+                lineTo(4.27f, 4f)
+                lineTo(3f, 5.27f)
+                close()
+                moveTo(7.73f, 10f)
+                lineToRelative(8f, 8f)
+                horizontalLineTo(6f)
+                curveToRelative(-2.21f, 0f, -4f, -1.79f, -4f, -4f)
+                reflectiveCurveToRelative(1.79f, -4f, 4f, -4f)
+                horizontalLineToRelative(1.73f)
+                close()
+            }.build()
+            return _cloudOff!!
+        }
+
+    private var _offlinePin: ImageVector? = null
+    val OfflinePin: ImageVector
+        get() {
+            if (_offlinePin != null) return _offlinePin!!
+            _offlinePin = ImageVector.Builder(
+                name = "OfflinePin",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 2f)
+                curveTo(6.5f, 2f, 2f, 6.5f, 2f, 12f)
+                reflectiveCurveToRelative(4.5f, 10f, 10f, 10f)
+                reflectiveCurveToRelative(10f, -4.5f, 10f, -10f)
+                reflectiveCurveTo(17.5f, 2f, 12f, 2f)
+                close()
+                moveTo(17f, 18f)
+                horizontalLineTo(7f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(10f)
+                verticalLineToRelative(2f)
+                close()
+                moveTo(10.3f, 14f)
+                lineTo(7f, 10.7f)
+                lineToRelative(1.4f, -1.4f)
+                lineToRelative(1.9f, 1.9f)
+                lineToRelative(5.3f, -5.3f)
+                lineTo(17f, 7.3f)
+                lineTo(10.3f, 14f)
+                close()
+            }.build()
+            return _offlinePin!!
+        }
 }

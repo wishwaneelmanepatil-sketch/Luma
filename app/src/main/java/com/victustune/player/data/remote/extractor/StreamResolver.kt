@@ -9,6 +9,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 data class CachedStreamUrl(
     val url: String,
@@ -21,15 +22,37 @@ class StreamResolver(
     private var defaultQuality: AudioQuality = AudioQuality.HIGH
 ) {
 
+    @Volatile
+    private var cellularDataSaverEnabled: Boolean = false
+
+    @Volatile
+    private var isMeteredNetworkProvider: () -> Boolean = { false }
+
     private val cache = ConcurrentHashMap<String, CachedStreamUrl>()
 
     fun setQuality(quality: AudioQuality) {
-        defaultQuality = quality
+        if (defaultQuality != quality) {
+            defaultQuality = quality
+            cache.clear()
+        }
+    }
+
+    fun setCellularDataSaver(
+        enabled: Boolean,
+        isMeteredNetwork: () -> Boolean = isMeteredNetworkProvider
+    ) {
+        if (cellularDataSaverEnabled != enabled) {
+            cellularDataSaverEnabled = enabled
+            cache.clear()
+        }
+        isMeteredNetworkProvider = isMeteredNetwork
     }
 
     fun invalidate(videoId: String) {
         cache.remove(videoId)
     }
+
+    fun getCachedMetadata(videoId: String): CachedStreamUrl? = cache[videoId]
 
     fun clearCache() {
         cache.clear()
@@ -53,7 +76,12 @@ class StreamResolver(
             throw IllegalStateException("No audio streams found for video $videoId")
         }
 
-        val selectedStream = selectBestAudioStream(audioStreams, quality)
+        val useDataSaver = cellularDataSaverEnabled && isMeteredNetworkProvider()
+        val selectedStream = selectBestAudioStream(
+            streams = audioStreams,
+            quality = quality,
+            cellularDataSaver = useDataSaver
+        )
         val streamUrl = selectedStream.content
             ?: throw IllegalStateException("Selected audio stream has empty URL for video $videoId")
 
@@ -64,7 +92,7 @@ class StreamResolver(
             url = streamUrl,
             expiresAtMs = expiresAtMs,
             format = selectedStream.format?.name ?: "UNKNOWN",
-            bitrate = selectedStream.averageBitrate
+            bitrate = effectiveBitrateBps(selectedStream)
         )
 
         streamUrl
@@ -72,11 +100,9 @@ class StreamResolver(
 
     fun selectBestAudioStream(
         streams: List<AudioStream>,
-        quality: AudioQuality
+        quality: AudioQuality,
+        cellularDataSaver: Boolean = false
     ): AudioStream {
-        // Group and sort streams
-        // NewPipeExtractor MediaFormats: OPUS, M4A, WEBMA, MP3
-        // Prefer Opus, then M4A
         fun formatScore(stream: AudioStream): Int {
             return when (stream.format) {
                 MediaFormat.OPUS -> 300
@@ -86,29 +112,51 @@ class StreamResolver(
             }
         }
 
+        if (cellularDataSaver && quality != AudioQuality.LOW) {
+            // Cellular Data Saver enabled on metered network: target ~128 kbps Opus cleanly
+            val targetBitrate = 128_000
+            return streams.minWithOrNull(
+                compareBy<AudioStream> { abs(effectiveBitrateBps(it) - targetBitrate) }
+                    .thenByDescending { formatScore(it) }
+            ) ?: streams.first()
+        }
+
         return when (quality) {
             AudioQuality.HIGH, AudioQuality.AUTO -> {
-                // Pick highest bitrate, tie-break with Opus > M4A
+                // Always select highest effective bitrate first (e.g., 256k Opus/M4A > 160k Opus > 128k M4A),
+                // breaking ties toward Opus > M4A > WebM.
                 streams.maxWithOrNull(
-                    compareBy<AudioStream> { it.averageBitrate }
+                    compareBy<AudioStream> { effectiveBitrateBps(it) }
                         .thenBy { formatScore(it) }
                 ) ?: streams.first()
             }
             AudioQuality.MEDIUM -> {
-                // Target ~128kbps, closest to 128_000
                 val targetBitrate = 128_000
                 streams.minWithOrNull(
-                    compareBy<AudioStream> { kotlin.math.abs(it.averageBitrate - targetBitrate) }
+                    compareBy<AudioStream> { abs(effectiveBitrateBps(it) - targetBitrate) }
                         .thenByDescending { formatScore(it) }
                 ) ?: streams.first()
             }
             AudioQuality.LOW -> {
-                // Target lowest reasonable bitrate (>40kbps)
                 streams.minWithOrNull(
-                    compareBy<AudioStream> { it.averageBitrate }
+                    compareBy<AudioStream> { effectiveBitrateBps(it) }
                         .thenBy { formatScore(it) }
                 ) ?: streams.first()
             }
+        }
+    }
+
+    internal fun effectiveBitrateBps(stream: AudioStream): Int {
+        if (stream.averageBitrate > 0) return stream.averageBitrate
+        if (stream.bitrate > 0) return stream.bitrate
+        return when (stream.itag) {
+            774 -> 256_000
+            141 -> 256_000
+            251 -> 160_000
+            140 -> 128_000
+            250 -> 70_000
+            249 -> 50_000
+            else -> 0
         }
     }
 

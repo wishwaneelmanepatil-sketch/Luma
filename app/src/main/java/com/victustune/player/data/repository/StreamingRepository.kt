@@ -46,13 +46,19 @@ class StreamingRepository(
 
     suspend fun validateSession(): Boolean {
         if (!authManager.isLoggedIn()) return false
-        val profile = innerTubeClient.getAccountInfo()
-        return if (profile != null) {
-            authManager.saveUserProfile(profile)
-            true
-        } else {
-            authManager.setSessionExpired()
-            false
+        return when (val result = innerTubeClient.getAccountInfoResult()) {
+            is InnerTubeClient.AccountInfoResult.Success -> {
+                authManager.saveUserProfile(result.profile)
+                true
+            }
+            is InnerTubeClient.AccountInfoResult.Unauthorized -> {
+                authManager.setSessionExpired()
+                false
+            }
+            is InnerTubeClient.AccountInfoResult.NetworkError -> {
+                // Offline or transient network error: preserve cached session & profile
+                false
+            }
         }
     }
 

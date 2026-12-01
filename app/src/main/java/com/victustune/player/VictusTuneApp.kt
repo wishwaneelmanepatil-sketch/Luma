@@ -1,10 +1,16 @@
 package com.victustune.player
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.victustune.player.audio.EqAudioController
+import com.victustune.player.audio.LoudnessNormalizer
+import com.victustune.player.audio.SpatialAudioController
+import com.victustune.player.audio.dsp.SpatialAudioProcessor
 import com.victustune.player.data.auth.AuthManager
 import com.victustune.player.data.coil.AudioArtworkFetcher
 import com.victustune.player.data.coil.HighResThumbnailInterceptor
@@ -14,7 +20,7 @@ import com.victustune.player.data.remote.extractor.OkHttpDownloader
 import com.victustune.player.data.remote.extractor.StreamResolver
 import com.victustune.player.data.remote.innertube.InnerTubeClient
 import com.victustune.player.data.repository.AudioRepository
-import com.victustune.player.data.repository.LyricsRepository
+import com.victustune.player.data.lyrics.LyricsRepository
 import com.victustune.player.data.repository.PlaylistRepository
 import com.victustune.player.data.repository.StreamingRepository
 import com.victustune.player.playback.EqualizerController
@@ -88,11 +94,31 @@ class AppContainer(application: Application) {
         )
     }
 
+    val networkMonitor: com.victustune.player.data.download.NetworkMonitor by lazy {
+        com.victustune.player.data.download.NetworkMonitor(application)
+    }
+
     val downloadRepository: com.victustune.player.data.repository.DownloadRepository by lazy {
         com.victustune.player.data.repository.DownloadRepository(
             context = application,
             downloadedTrackDao = database.downloadedTrackDao(),
+            downloadedPlaylistDao = database.downloadedPlaylistDao(),
             preferencesManager = preferencesManager,
+            okHttpClient = okHttpClient,
+            streamResolver = streamResolver
+        )
+    }
+
+    val playlistDownloadManager: com.victustune.player.data.download.PlaylistDownloadManager by lazy {
+        com.victustune.player.data.download.PlaylistDownloadManager(
+            context = application,
+            downloadedPlaylistDao = database.downloadedPlaylistDao(),
+            downloadedTrackDao = database.downloadedTrackDao(),
+            playlistRepository = playlistRepository,
+            streamingRepository = streamingRepository,
+            downloadRepository = downloadRepository,
+            lyricsRepository = lyricsRepository,
+            networkMonitor = networkMonitor,
             okHttpClient = okHttpClient
         )
     }
@@ -116,11 +142,30 @@ class AppContainer(application: Application) {
     }
 
     val lyricsRepository: LyricsRepository by lazy {
-        LyricsRepository()
+        LyricsRepository(
+            lyricsDao = database.lyricsDao(),
+            innerTubeClient = innerTubeClient
+        )
+    }
+
+    val spatialAudioProcessor: SpatialAudioProcessor by lazy {
+        SpatialAudioProcessor(preferFloatOutput = true)
+    }
+
+    val spatialAudioController: SpatialAudioController by lazy {
+        SpatialAudioController(application, preferencesManager, spatialAudioProcessor)
+    }
+
+    val eqAudioController: EqAudioController by lazy {
+        EqAudioController(preferencesManager)
+    }
+
+    val loudnessNormalizer: LoudnessNormalizer by lazy {
+        LoudnessNormalizer(innerTubeClient)
     }
 
     val musicController: MusicController by lazy {
-        MusicController(application, preferencesManager)
+        MusicController(application, preferencesManager, spatialAudioController)
     }
 
     val equalizerController: EqualizerController
@@ -131,10 +176,20 @@ class AppContainer(application: Application) {
         NewPipe.init(okHttpDownloader)
         PlaybackService.streamResolver = streamResolver
 
-        // Keep StreamResolver quality in sync with user preference
+        val connectivityManager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val isMeteredCheck: () -> Boolean = {
+            connectivityManager?.isActiveNetworkMetered == true
+        }
+
+        // Keep StreamResolver quality & Cellular Data Saver synced with DataStore preferences
         appScope.launch {
             preferencesManager.audioQualityFlow.collectLatest { quality ->
                 streamResolver.setQuality(quality)
+            }
+        }
+        appScope.launch {
+            preferencesManager.soundStudioSettingsFlow.collectLatest { studio ->
+                streamResolver.setCellularDataSaver(studio.cellularDataSaver, isMeteredCheck)
             }
         }
     }

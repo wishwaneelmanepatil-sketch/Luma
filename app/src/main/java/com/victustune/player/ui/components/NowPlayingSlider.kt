@@ -471,14 +471,14 @@ private fun NowPlayingSliderContent(
                 text = Song.formatDurationMs(displayedPositionMs),
                 style = TabularNumericStyle,
                 fontSize = 12.sp,
-                color = DesignTokens.TextSecondary
+                color = Color.White.copy(alpha = 0.72f)
             )
             val remainingMs = (totalDurationMs - displayedPositionMs).coerceAtLeast(0L)
             Text(
                 text = "-${Song.formatDurationMs(remainingMs)}",
                 style = TabularNumericStyle,
                 fontSize = 12.sp,
-                color = DesignTokens.TextSecondary
+                color = Color.White.copy(alpha = 0.72f)
             )
         }
     }

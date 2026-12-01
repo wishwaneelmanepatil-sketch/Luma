@@ -1,5 +1,7 @@
 package com.victustune.player.data.remote.innertube
 
+import com.victustune.player.data.lyrics.LyricsResult
+import com.victustune.player.data.lyrics.TimedLyricLine
 import com.victustune.player.data.model.*
 import kotlinx.serialization.json.*
 
@@ -497,5 +499,186 @@ object InnerTubeParser {
             }
         }
         return suggestions.take(8)
+    }
+
+    /**
+     * Dynamically scans all watchNext tabs (never hardcoding an index) to find the Lyrics tab
+     * whose browseId begins with `MPLYt_` or whose pageType equals `MUSIC_PAGE_TYPE_TRACK_LYRICS`.
+     */
+    fun parseLyricsBrowseId(json: JsonObject): String? {
+        fun extractMatchingBrowseId(tabRenderer: JsonObject): String? {
+            val isDisabled = tabRenderer["disabled"]?.jsonPrimitive?.booleanOrNull == true
+            if (isDisabled) return null
+
+            val browseEndpoint = tabRenderer["endpoint"]?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject
+                ?: return null
+            val browseId = browseEndpoint["browseId"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?: return null
+            val pageType = browseEndpoint["browseEndpointContextSupportedConfigs"]?.jsonObject
+                ?.get("browseEndpointContextMusicConfig")?.jsonObject
+                ?.get("pageType")?.jsonPrimitive?.contentOrNull
+
+            return if (browseId.startsWith("MPLYt_") || pageType == "MUSIC_PAGE_TYPE_TRACK_LYRICS") {
+                browseId
+            } else {
+                null
+            }
+        }
+
+        val tabs = json["contents"]?.jsonObject
+            ?.get("singleColumnMusicWatchNextResultsRenderer")?.jsonObject
+            ?.get("tabbedRenderer")?.jsonObject
+            ?.get("watchNextTabbedResultsRenderer")?.jsonObject
+            ?.get("tabs")?.jsonArray
+
+        tabs?.forEach { tabElement ->
+            val tabRenderer = tabElement.jsonObject["tabRenderer"]?.jsonObject ?: return@forEach
+            extractMatchingBrowseId(tabRenderer)?.let { return it }
+        }
+
+        var fallbackMatch: String? = null
+        findAllObjects(json, "tabRenderer") { tabRenderer ->
+            if (fallbackMatch == null) {
+                fallbackMatch = extractMatchingBrowseId(tabRenderer)
+            }
+        }
+        return fallbackMatch
+    }
+
+    /**
+     * Parses synced / timed lyrics (`elementRenderer` / `timedLyricsModel.lyricsData.timedLyricsData`)
+     * returned by the `ANDROID_MUSIC` `/browse` endpoint.
+     */
+    fun parseTimedLyrics(json: JsonObject, videoId: String? = null): LyricsResult.Synced? {
+        var lyricsDataObj: JsonObject? = null
+
+        val sectionContents = json["contents"]?.jsonObject
+            ?.get("sectionListRenderer")?.jsonObject
+            ?.get("contents")?.jsonArray
+        sectionContents?.forEach { item ->
+            if (lyricsDataObj != null) return@forEach
+            lyricsDataObj = item.jsonObject["elementRenderer"]?.jsonObject
+                ?.get("newElement")?.jsonObject
+                ?.get("type")?.jsonObject
+                ?.get("componentType")?.jsonObject
+                ?.get("model")?.jsonObject
+                ?.get("timedLyricsModel")?.jsonObject
+                ?.get("lyricsData")?.jsonObject
+        }
+
+        if (lyricsDataObj == null) {
+            findAllObjects(json, "timedLyricsModel") { model ->
+                if (lyricsDataObj == null) {
+                    lyricsDataObj = model["lyricsData"]?.jsonObject
+                }
+            }
+        }
+
+        if (lyricsDataObj == null) {
+            findAllObjects(json, "lyricsData") { data ->
+                if (lyricsDataObj == null && data.containsKey("timedLyricsData")) {
+                    lyricsDataObj = data
+                }
+            }
+        }
+
+        val dataObj = lyricsDataObj ?: return null
+        val rawLines = dataObj["timedLyricsData"]?.jsonArray ?: return null
+        val sourceMessage = dataObj["sourceMessage"]?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+        val lines = rawLines.mapNotNull { entryElement ->
+            val entry = entryElement as? JsonObject ?: return@mapNotNull null
+            val text = (entry["lyricLine"]?.jsonPrimitive?.contentOrNull ?: extractText(entry["lyricLine"])).trim()
+            if (text.isEmpty()) return@mapNotNull null
+
+            val cueRange = entry["cueRange"]?.jsonObject
+            val startMs = cueRange?.get("startTimeMilliseconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                ?: cueRange?.get("startTimeMilliseconds")?.jsonPrimitive?.longOrNull
+                ?: entry["startTimeMilliseconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                ?: return@mapNotNull null
+            val rawEndMs = cueRange?.get("endTimeMilliseconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                ?: cueRange?.get("endTimeMilliseconds")?.jsonPrimitive?.longOrNull
+                ?: entry["endTimeMilliseconds"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            val endMs = (rawEndMs ?: (startMs + 4000L)).coerceAtLeast(startMs + 500L)
+
+            TimedLyricLine(
+                startTimeMs = startMs,
+                endTimeMs = endMs,
+                text = text
+            )
+        }.sortedBy { it.startTimeMs }
+
+        return if (lines.isNotEmpty()) {
+            LyricsResult.Synced(
+                lines = lines,
+                sourceAttribution = sourceMessage,
+                videoId = videoId
+            )
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Parses plain fallback lyrics (`musicDescriptionShelfRenderer`) returned by `WEB_REMIX` `/browse`.
+     */
+    fun parsePlainLyrics(json: JsonObject, videoId: String? = null): LyricsResult.Plain? {
+        var plainResult: LyricsResult.Plain? = null
+
+        fun tryExtractFromShelf(shelf: JsonObject): LyricsResult.Plain? {
+            val text = extractText(shelf["description"]).trim()
+            if (text.isEmpty()) return null
+            val footer = extractText(shelf["footer"]).trim().takeIf { it.isNotEmpty() }
+            return LyricsResult.Plain(
+                lyrics = text,
+                sourceAttribution = footer,
+                videoId = videoId
+            )
+        }
+
+        val sectionContents = json["contents"]?.jsonObject
+            ?.get("sectionListRenderer")?.jsonObject
+            ?.get("contents")?.jsonArray
+        sectionContents?.forEach { item ->
+            if (plainResult != null) return@forEach
+            val shelf = item.jsonObject["musicDescriptionShelfRenderer"]?.jsonObject
+            if (shelf != null) {
+                plainResult = tryExtractFromShelf(shelf)
+            }
+        }
+
+        if (plainResult == null) {
+            findAllObjects(json, "musicDescriptionShelfRenderer") { shelf ->
+                if (plainResult == null) {
+                    plainResult = tryExtractFromShelf(shelf)
+                }
+            }
+        }
+
+        return plainResult
+    }
+
+    /**
+     * Parses `playerConfig.audioConfig.loudnessDb` from InnerTube `/youtubei/v1/player` responses.
+     * Negative values indicate quieter tracks relative to -14 LUFS; positive values indicate louder tracks.
+     */
+    fun parseLoudnessDb(json: JsonObject): Float? {
+        val direct = json["playerConfig"]?.jsonObject
+            ?.get("audioConfig")?.jsonObject
+            ?.get("loudnessDb")?.jsonPrimitive?.floatOrNull
+        if (direct != null && direct.isFinite()) return direct
+
+        var found: Float? = null
+        findAllObjects(json, "audioConfig") { cfg ->
+            val v = cfg["loudnessDb"]?.jsonPrimitive?.floatOrNull
+            if (found == null && v != null && v.isFinite()) {
+                found = v
+            }
+        }
+        return found
     }
 }

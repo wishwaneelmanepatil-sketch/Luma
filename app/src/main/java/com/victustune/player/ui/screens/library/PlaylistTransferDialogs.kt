@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.victustune.player.data.model.Playlist
 import com.victustune.player.data.transfer.ExportFormat
+import com.victustune.player.ui.components.LiquidGlassButton
 import com.victustune.player.ui.theme.*
 import com.victustune.player.ui.viewmodel.ExportTarget
 import com.victustune.player.ui.viewmodel.ImportDialogState
@@ -65,9 +66,14 @@ fun PlaylistImportDialogs(
                 },
                 confirmButton = {},
                 dismissButton = {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = TextSecondary)
-                    }
+                    LiquidGlassButton(
+                        onClick = onDismiss,
+                        text = "Cancel",
+                        textColor = TextSecondary,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        minHeight = 36.dp,
+                        useLiveBackdrop = false
+                    )
                 },
                 containerColor = DarkSurface
             )
@@ -168,22 +174,30 @@ fun PlaylistImportDialogs(
                     }
                 },
                 confirmButton = {
-                    Button(
+                    LiquidGlassButton(
                         onClick = {
                             onStartImport(
                                 playlistName.trim().ifEmpty { state.defaultName },
                                 matchOnline
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple)
-                    ) {
-                        Text("Import", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    }
+                        text = "Import",
+                        isPrimary = true,
+                        accentColor = ElectricPurple,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        minHeight = 36.dp,
+                        useLiveBackdrop = false
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel", color = TextSecondary)
-                    }
+                    LiquidGlassButton(
+                        onClick = onDismiss,
+                        text = "Cancel",
+                        textColor = TextSecondary,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        minHeight = 36.dp,
+                        useLiveBackdrop = false
+                    )
                 },
                 containerColor = DarkSurface
             )
@@ -241,9 +255,15 @@ fun PlaylistImportDialogs(
                 },
                 confirmButton = {},
                 dismissButton = {
-                    TextButton(onClick = onCancelImport) {
-                        Text("Cancel", color = Color(0xFFFF5252), fontWeight = FontWeight.SemiBold)
-                    }
+                    LiquidGlassButton(
+                        onClick = onCancelImport,
+                        text = "Cancel",
+                        textColor = Color(0xFFFF5252),
+                        accentColor = Color(0xFFFF5252),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        minHeight = 36.dp,
+                        useLiveBackdrop = false
+                    )
                 },
                 containerColor = DarkSurface
             )
@@ -331,26 +351,40 @@ fun PlaylistImportDialogs(
                 confirmButton = {
                     val created = progress.createdPlaylist
                     if (created != null) {
-                        Button(
+                        LiquidGlassButton(
                             onClick = {
                                 onDismiss()
                                 onOpenPlaylist(created)
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = ElectricPurple)
-                        ) {
-                            Text("Open Playlist", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        }
+                            text = "Open Playlist",
+                            isPrimary = true,
+                            accentColor = ElectricPurple,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            minHeight = 36.dp,
+                            useLiveBackdrop = false
+                        )
                     } else {
-                        TextButton(onClick = onDismiss) {
-                            Text("OK", color = VividCyan)
-                        }
+                        LiquidGlassButton(
+                            onClick = onDismiss,
+                            text = "OK",
+                            isPrimary = true,
+                            accentColor = VividCyan,
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            minHeight = 36.dp,
+                            useLiveBackdrop = false
+                        )
                     }
                 },
                 dismissButton = {
                     if (progress.createdPlaylist != null) {
-                        TextButton(onClick = onDismiss) {
-                            Text("Done", color = TextSecondary)
-                        }
+                        LiquidGlassButton(
+                            onClick = onDismiss,
+                            text = "Done",
+                            textColor = TextSecondary,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            minHeight = 36.dp,
+                            useLiveBackdrop = false
+                        )
                     }
                 },
                 containerColor = DarkSurface
@@ -372,9 +406,15 @@ fun PlaylistImportDialogs(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = onDismiss) {
-                        Text("OK", color = VividCyan)
-                    }
+                    LiquidGlassButton(
+                        onClick = onDismiss,
+                        text = "OK",
+                        isPrimary = true,
+                        accentColor = VividCyan,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        minHeight = 36.dp,
+                        useLiveBackdrop = false
+                    )
                 },
                 containerColor = DarkSurface
             )
@@ -464,9 +504,14 @@ fun ExportFormatPickerDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
+            LiquidGlassButton(
+                onClick = onDismiss,
+                text = "Cancel",
+                textColor = TextSecondary,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                minHeight = 36.dp,
+                useLiveBackdrop = false
+            )
         },
         containerColor = DarkSurface
     )

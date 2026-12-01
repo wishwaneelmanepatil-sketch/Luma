@@ -8,13 +8,17 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.victustune.player.audio.SpatialAudioController
 import com.victustune.player.data.local.datastore.PreferencesManager
+import com.victustune.player.data.model.AudioFormatInfo
 import com.victustune.player.data.model.LoopRegion
 import com.victustune.player.data.model.PlaybackProgressState
 import com.victustune.player.data.model.PlaybackUiState
@@ -30,7 +34,8 @@ import kotlinx.coroutines.flow.update
 
 class MusicController(
     private val context: Context,
-    private val preferencesManager: PreferencesManager
+    private val preferencesManager: PreferencesManager,
+    private val spatialAudioController: SpatialAudioController
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -55,6 +60,11 @@ class MusicController(
 
     init {
         initializeController()
+        scope.launch {
+            spatialAudioController.statusFlow.collect { spatialStatus ->
+                _playbackState.update { it.copy(spatialStatus = spatialStatus) }
+            }
+        }
     }
 
     private fun initializeController() {
@@ -128,6 +138,12 @@ class MusicController(
                 }
                 _playbackState.update { it.copy(repeatMode = mode) }
             }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val currentSong = _playbackState.value.currentSong
+                val info = extractAudioFormatInfo(tracks, currentSong)
+                _playbackState.update { it.copy(audioFormatInfo = info) }
+            }
         })
 
         // Restore initial state from controller
@@ -162,11 +178,13 @@ class MusicController(
         }
 
         val duration = if (controller.duration > 0) controller.duration else (currentSong?.durationMs ?: 0L)
+        val formatInfo = extractAudioFormatInfo(controller.currentTracks, currentSong)
 
         _playbackState.update {
             it.copy(
                 currentSong = currentSong,
-                currentQueueIndex = index
+                currentQueueIndex = index,
+                audioFormatInfo = formatInfo
             )
         }
         _progressState.value = PlaybackProgressState(
@@ -227,7 +245,11 @@ class MusicController(
         tickerJob = null
     }
 
-    fun playQueue(songs: List<Song>, startIndex: Int = 0) {
+    fun playQueue(
+        songs: List<Song>,
+        startIndex: Int = 0,
+        sourceTitle: String? = null
+    ) {
         if (songs.isEmpty()) return
         val controller = mediaController ?: return
         val entries = songs.map { QueueEntry(song = it) }
@@ -243,13 +265,18 @@ class MusicController(
         controller.play()
 
         val targetSong = currentSongList.getOrNull(safeIndex)
+        val resolvedContextTitle = sourceTitle?.takeIf { it.isNotBlank() }
+            ?: targetSong?.album?.takeIf { it.isNotBlank() && it != "Online Stream" }
+            ?: "Up Next"
         _playbackState.update {
             it.copy(
                 queue = currentSongList,
                 queueEntries = currentQueueEntries,
                 currentQueueIndex = safeIndex,
                 currentSong = targetSong,
-                loopRegion = LoopRegion()
+                loopRegion = LoopRegion(),
+                playingContextTitle = resolvedContextTitle,
+                audioFormatInfo = extractAudioFormatInfo(Tracks.EMPTY, targetSong)
             )
         }
         _progressState.value = PlaybackProgressState(
@@ -282,10 +309,14 @@ class MusicController(
         }
     }
 
-    fun playSong(song: Song, queue: List<Song> = listOf(song)) {
+    fun playSong(
+        song: Song,
+        queue: List<Song> = listOf(song),
+        sourceTitle: String? = null
+    ) {
         val index = queue.indexOfFirst { it.id == song.id }.let { if (it == -1) 0 else it }
         val targetQueue = if (queue.none { it.id == song.id }) listOf(song) + queue else queue
-        playQueue(targetQueue, if (index == -1) 0 else index)
+        playQueue(targetQueue, if (index == -1) 0 else index, sourceTitle = sourceTitle)
     }
 
     fun togglePlayPause() {
@@ -559,11 +590,113 @@ class MusicController(
             song.contentUri
         }
 
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setMediaId(mediaId)
             .setUri(uri)
             .setMediaMetadata(metadata)
-            .build()
+        if (song.isRemote) {
+            val vid = song.remoteVideoId ?: song.id.toString()
+            builder.setCustomCacheKey("stream://$vid")
+        }
+        return builder.build()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun extractAudioFormatInfo(tracks: Tracks, song: Song?): AudioFormatInfo {
+        val sourceLabel = when {
+            song?.isDownloaded == true -> "Downloaded Offline"
+            song?.isRemote == true -> "YouTube Music Stream"
+            else -> "Local Device Storage"
+        }
+
+        var selectedFormat: androidx.media3.common.Format? = null
+        for (group in tracks.groups) {
+            if (group.type == C.TRACK_TYPE_AUDIO) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        selectedFormat = group.getTrackFormat(i)
+                        break
+                    }
+                }
+            }
+            if (selectedFormat != null) break
+        }
+
+        if (selectedFormat == null) {
+            val fallbackCodec = when {
+                song == null -> ""
+                song.isRemote -> "OPUS"
+                else -> {
+                    val path = song.contentUri.toString().lowercase()
+                    when {
+                        path.endsWith(".flac") -> "FLAC"
+                        path.endsWith(".wav") -> "WAV"
+                        path.endsWith(".alac") -> "ALAC"
+                        path.endsWith(".m4a") || path.endsWith(".aac") -> "AAC"
+                        path.endsWith(".ogg") || path.endsWith(".opus") -> "OPUS"
+                        else -> "MP3"
+                    }
+                }
+            }
+            val fallbackLossless = fallbackCodec in setOf("FLAC", "ALAC", "WAV", "PCM")
+            return AudioFormatInfo(
+                codecLabel = fallbackCodec,
+                isLossless = fallbackLossless,
+                sourceLabel = sourceLabel
+            )
+        }
+
+        val mime = selectedFormat.sampleMimeType ?: selectedFormat.codecs.orEmpty()
+        val mimeLower = mime.lowercase()
+        val codecsLower = selectedFormat.codecs?.lowercase().orEmpty()
+        val isDolbyAtmos = mimeLower == MimeTypes.AUDIO_E_AC3_JOC.lowercase() ||
+            mimeLower == MimeTypes.AUDIO_AC4.lowercase() ||
+            mimeLower.contains("eac3-joc") ||
+            codecsLower.contains("ec+3") ||
+            codecsLower.contains("ac-4")
+
+        val codecLabel = when {
+            mime.contains(MimeTypes.AUDIO_E_AC3_JOC, ignoreCase = true) || mimeLower.contains("eac3-joc") -> "E-AC-3 JOC"
+            mime.contains(MimeTypes.AUDIO_AC4, ignoreCase = true) -> "AC-4"
+            mime.contains(MimeTypes.AUDIO_E_AC3, ignoreCase = true) -> "E-AC-3"
+            mime.contains(MimeTypes.AUDIO_AC3, ignoreCase = true) -> "AC-3"
+            mime.contains(MimeTypes.AUDIO_DTS_HD, ignoreCase = true) -> "DTS-HD"
+            mime.contains(MimeTypes.AUDIO_DTS, ignoreCase = true) -> "DTS"
+            mime.contains(MimeTypes.AUDIO_FLAC, ignoreCase = true) || mime.contains("flac", ignoreCase = true) -> "FLAC"
+            mime.contains(MimeTypes.AUDIO_OPUS, ignoreCase = true) || mime.contains("opus", ignoreCase = true) -> "OPUS"
+            mime.contains(MimeTypes.AUDIO_AAC, ignoreCase = true) || mime.contains("mp4a", ignoreCase = true) -> "AAC"
+            mime.contains(MimeTypes.AUDIO_MPEG, ignoreCase = true) || mime.contains("mp3", ignoreCase = true) -> "MP3"
+            mime.contains(MimeTypes.AUDIO_ALAC, ignoreCase = true) || mime.contains("alac", ignoreCase = true) -> "ALAC"
+            mime.contains(MimeTypes.AUDIO_VORBIS, ignoreCase = true) || mime.contains("vorbis", ignoreCase = true) -> "VORBIS"
+            mime.contains(MimeTypes.AUDIO_RAW, ignoreCase = true) || mime.contains("pcm", ignoreCase = true) -> "PCM"
+            mime.contains(MimeTypes.AUDIO_WAV, ignoreCase = true) -> "WAV"
+            else -> mime.substringAfter('/').uppercase().ifBlank { "AUDIO" }
+        }
+
+        val bitrateKbps = selectedFormat.bitrate.takeIf { it > 0 }?.div(1000)
+            ?: selectedFormat.averageBitrate.takeIf { it > 0 }?.div(1000)
+        val sampleRateHz = selectedFormat.sampleRate.takeIf { it > 0 }
+        val bitDepth = when (selectedFormat.pcmEncoding) {
+            C.ENCODING_PCM_8BIT -> 8
+            C.ENCODING_PCM_16BIT -> 16
+            C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT -> 32
+            else -> null
+        }
+        val isLossless = codecLabel in setOf("FLAC", "ALAC", "WAV", "PCM")
+        val isHiRes = isLossless && ((bitDepth ?: 0) >= 24 || (sampleRateHz ?: 0) > 48000)
+
+        return AudioFormatInfo(
+            codecLabel = codecLabel,
+            bitrateKbps = bitrateKbps,
+            sampleRateHz = sampleRateHz,
+            bitDepth = bitDepth,
+            channelCount = selectedFormat.channelCount.takeIf { it > 0 },
+            isLossless = isLossless,
+            isHiRes = isHiRes,
+            isDolbyAtmos = isDolbyAtmos,
+            sourceLabel = sourceLabel
+        )
     }
 
     fun release() {

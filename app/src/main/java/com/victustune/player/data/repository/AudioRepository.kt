@@ -225,7 +225,7 @@ class AudioRepository(
             Song(
                 id = 9005L,
                 title = "Velocity Protocol",
-                artist = "Victus Tune Project",
+                artist = "Luma Project",
                 album = "Quantum Frequency",
                 albumId = 504L,
                 durationMs = 172000L,

@@ -1,6 +1,8 @@
 package com.victustune.player.data.model
 
 import androidx.compose.runtime.Immutable
+import com.victustune.player.data.audio.SpatialActiveMode
+import com.victustune.player.data.audio.SpatialAudioStatus
 import java.util.UUID
 
 enum class RepeatMode {
@@ -111,6 +113,93 @@ data class LoopRegion(
     }
 }
 
+/** Live decoder & stream audio format telemetry extracted from active Media3 Tracks. */
+@Immutable
+data class AudioFormatInfo(
+    val codecLabel: String = "",
+    val bitrateKbps: Int? = null,
+    val sampleRateHz: Int? = null,
+    val bitDepth: Int? = null,
+    val channelCount: Int? = null,
+    val isLossless: Boolean = false,
+    val isHiRes: Boolean = false,
+    val isDolbyAtmos: Boolean = false,
+    val sourceLabel: String = "Local Device Audio"
+) {
+    val compactBadgeText: String
+        get() = buildList {
+            if (isDolbyAtmos) {
+                add("DOLBY ATMOS")
+            } else {
+                if (isHiRes) add("HI-RES") else if (isLossless) add("LOSSLESS")
+                if (codecLabel.isNotBlank()) add(codecLabel)
+            }
+            if (bitDepth != null && bitDepth > 0 && isLossless) add("${bitDepth}-bit")
+            if (sampleRateHz != null && sampleRateHz > 0 && (isHiRes || isLossless || isDolbyAtmos)) {
+                add(formatSampleRateKhz(sampleRateHz))
+            } else if (bitrateKbps != null && bitrateKbps > 0) {
+                add("$bitrateKbps kbps")
+            }
+        }.joinToString(" · ")
+
+    fun formatBadgeText(spatialStatus: SpatialAudioStatus): String {
+        if (isDolbyAtmos || spatialStatus.activeBadgeLabel == "DOLBY ATMOS") {
+            return buildList {
+                add("DOLBY ATMOS")
+                if (sampleRateHz != null && sampleRateHz > 0) {
+                    add(formatSampleRateKhz(sampleRateHz))
+                }
+            }.joinToString(" · ")
+        }
+
+        return when (spatialStatus.activeMode) {
+            SpatialActiveMode.NATIVE_MULTICHANNEL -> {
+                val chLabel = when (channelCount) {
+                    8 -> "7.1"
+                    6 -> "5.1"
+                    null -> null
+                    else -> "${channelCount}ch"
+                }
+                val codecWithCh = listOfNotNull(
+                    codecLabel.takeIf { it.isNotBlank() },
+                    chLabel
+                ).joinToString(" ")
+                buildList {
+                    add("SPATIAL")
+                    if (codecWithCh.isNotBlank()) add(codecWithCh)
+                    if (sampleRateHz != null && sampleRateHz > 48_000) {
+                        add(formatSampleRateKhz(sampleRateHz))
+                    }
+                }.joinToString(" · ")
+            }
+            SpatialActiveMode.STEREO_DSP_32BIT -> {
+                val primaryFormat = buildList {
+                    if (codecLabel.isNotBlank()) add(codecLabel)
+                    if (bitDepth != null && bitDepth > 0 && isLossless) {
+                        add("${bitDepth}-bit")
+                    } else if (bitrateKbps != null && bitrateKbps > 0 && !isLossless) {
+                        add("$bitrateKbps kbps")
+                    }
+                }.joinToString(" ")
+                buildList {
+                    if (primaryFormat.isNotBlank()) add(primaryFormat)
+                    add("SPATIAL DSP")
+                }.joinToString(" · ")
+            }
+            else -> compactBadgeText.ifBlank { sourceLabel.uppercase() }
+        }
+    }
+
+    private fun formatSampleRateKhz(hz: Int): String {
+        val khz = hz / 1000f
+        return if (khz % 1f == 0f) {
+            "${khz.toInt()} kHz"
+        } else {
+            String.format(java.util.Locale.US, "%.1f kHz", khz)
+        }
+    }
+}
+
 /** Low-frequency playback metadata & queue state. Excludes position ticks so UI trees do not recompose 5x/sec. */
 @Immutable
 data class PlaybackUiState(
@@ -122,7 +211,10 @@ data class PlaybackUiState(
     val queue: List<Song> = emptyList(),
     val queueEntries: List<QueueEntry> = emptyList(),
     val currentQueueIndex: Int = -1,
-    val loopRegion: LoopRegion = LoopRegion()
+    val loopRegion: LoopRegion = LoopRegion(),
+    val playingContextTitle: String = "Up Next",
+    val audioFormatInfo: AudioFormatInfo = AudioFormatInfo(),
+    val spatialStatus: SpatialAudioStatus = SpatialAudioStatus()
 )
 
 /** High-frequency playback progress state collected only by leaf scrubber / timestamp / progress bar composables. */
@@ -137,9 +229,3 @@ data class PlaybackProgressState(
 }
 
 typealias PlaybackState = PlaybackUiState
-
-@Immutable
-data class LyricLine(
-    val timeMs: Long,
-    val text: String
-)

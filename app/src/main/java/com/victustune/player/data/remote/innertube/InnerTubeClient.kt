@@ -1,5 +1,6 @@
 package com.victustune.player.data.remote.innertube
 
+import com.victustune.player.data.lyrics.LyricsResult
 import com.victustune.player.data.model.BrowseResult
 import com.victustune.player.data.model.RemoteTrack
 import com.victustune.player.data.model.SearchResult
@@ -59,6 +60,27 @@ class InnerTubeClient(
                 put("gl", "US")
             }
         }
+    }
+
+    private fun buildAndroidMusicContext(): JsonObject {
+        return buildJsonObject {
+            putJsonObject("client") {
+                put("clientName", "ANDROID_MUSIC")
+                put("clientVersion", "7.27.52")
+                put("androidSdkVersion", 34)
+                put("hl", "en")
+                put("gl", "US")
+            }
+        }
+    }
+
+    private fun createAndroidMusicRequestBuilder(url: String): Request.Builder {
+        // ANDROID_MUSIC lyrics requests omit browser cookies / SAPISIDHASH to avoid HTTP 400 mismatches
+        return Request.Builder()
+            .url(url)
+            .header("User-Agent", "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14) gzip")
+            .header("X-YouTube-Client-Name", "21")
+            .header("X-YouTube-Client-Version", "7.27.52")
     }
 
     private fun createBaseRequestBuilder(url: String): Request.Builder {
@@ -287,10 +309,16 @@ class InnerTubeClient(
         return InnerTubeParser.parseNext(parsedJson)
     }
 
-    suspend fun getAccountInfo(): com.victustune.player.data.model.UserProfile? = withContext(Dispatchers.IO) {
+    sealed interface AccountInfoResult {
+        data class Success(val profile: com.victustune.player.data.model.UserProfile) : AccountInfoResult
+        object Unauthorized : AccountInfoResult
+        data class NetworkError(val error: Throwable? = null) : AccountInfoResult
+    }
+
+    suspend fun getAccountInfoResult(): AccountInfoResult = withContext(Dispatchers.IO) {
         val auth = authManager
         if (auth?.getCookie().isNullOrEmpty() || auth?.getSapisid().isNullOrEmpty()) {
-            return@withContext null
+            return@withContext AccountInfoResult.Unauthorized
         }
 
         try {
@@ -303,18 +331,32 @@ class InnerTubeClient(
                 .post(requestBodyJson.toString().toRequestBody(jsonMediaType))
                 .build()
 
-            val response = client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return@withContext null
-            }
+            client.newCall(request).execute().use { response ->
+                if (response.code == 401 || response.code == 403) {
+                    return@withContext AccountInfoResult.Unauthorized
+                }
+                if (!response.isSuccessful) {
+                    return@withContext AccountInfoResult.NetworkError()
+                }
 
-            val bodyString = response.body?.string() ?: "{}"
-            val parsedJson = json.parseToJsonElement(bodyString).jsonObject
-            InnerTubeParser.parseAccountInfo(parsedJson)
+                val bodyString = response.body?.string() ?: "{}"
+                val parsedJson = json.parseToJsonElement(bodyString).jsonObject
+                val profile = InnerTubeParser.parseAccountInfo(parsedJson)
+                if (profile != null) {
+                    AccountInfoResult.Success(profile)
+                } else {
+                    AccountInfoResult.Unauthorized
+                }
+            }
+        } catch (e: IOException) {
+            AccountInfoResult.NetworkError(e)
         } catch (e: Exception) {
-            null
+            AccountInfoResult.NetworkError(e)
         }
     }
+
+    suspend fun getAccountInfo(): com.victustune.player.data.model.UserProfile? =
+        (getAccountInfoResult() as? AccountInfoResult.Success)?.profile
 
     suspend fun getUserPlaylists(
         continuation: String? = null
@@ -415,5 +457,136 @@ class InnerTubeClient(
         }
         val result = browse(browseId, continuation)
         Pair(result.tracks, result.continuationToken)
+    }
+
+    /**
+     * Step 1 of InnerTube lyrics lookup: fetches `/youtubei/v1/next` for [videoId] and dynamically
+     * scans tabs for the lyrics tab (`MPLYt_` or `MUSIC_PAGE_TYPE_TRACK_LYRICS`), never hardcoding index 1.
+     */
+    suspend fun getLyricsBrowseId(videoId: String): String? = withContext(Dispatchers.IO) {
+        try {
+            executeGetLyricsBrowseId(videoId)
+        } catch (_: IOException) {
+            refreshKeyIfNeeded()
+            runCatching { executeGetLyricsBrowseId(videoId) }.getOrNull()
+        }
+    }
+
+    private fun executeGetLyricsBrowseId(videoId: String): String? {
+        val url = "$baseUrl/next?key=$apiKey"
+        val requestBodyJson = buildJsonObject {
+            put("context", buildContext())
+            put("videoId", videoId)
+        }
+        val request = createBaseRequestBuilder(url)
+            .post(requestBodyJson.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("InnerTube next (lyrics) failed with HTTP ${response.code}")
+            }
+            val bodyString = response.body?.string() ?: return null
+            val parsedJson = json.parseToJsonElement(bodyString).jsonObject
+            return InnerTubeParser.parseLyricsBrowseId(parsedJson)
+        }
+    }
+
+    /**
+     * Step 2 of InnerTube lyrics lookup:
+     * 1) Attempt timed/synced lyrics via `ANDROID_MUSIC` `/browse` (no browser cookie headers)
+     * 2) Fall back to `WEB_REMIX` `/browse` plain lyrics if timed lyrics are unavailable or return HTTP 400.
+     */
+    suspend fun fetchLyrics(videoId: String): LyricsResult = withContext(Dispatchers.IO) {
+        val browseId = getLyricsBrowseId(videoId)
+            ?: return@withContext LyricsResult.Unavailable(videoId = videoId)
+
+        // Attempt 1: Synced lyrics via ANDROID_MUSIC
+        val timedResult = runCatching {
+            val url = "$baseUrl/browse?key=$apiKey"
+            val body = buildJsonObject {
+                put("context", buildAndroidMusicContext())
+                put("browseId", browseId)
+            }
+            val req = createAndroidMusicRequestBuilder(url)
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    null
+                } else {
+                    val parsed = json.parseToJsonElement(resp.body?.string() ?: "{}").jsonObject
+                    InnerTubeParser.parseTimedLyrics(parsed, videoId)
+                        ?: InnerTubeParser.parsePlainLyrics(parsed, videoId)
+                }
+            }
+        }.getOrNull()
+
+        if (timedResult is LyricsResult.Synced) {
+            return@withContext timedResult
+        }
+
+        // Attempt 2: Plain lyrics fallback via WEB_REMIX
+        val webRemixResult = runCatching {
+            executeWebRemixLyricsBrowse(browseId, videoId)
+        }.getOrNull() ?: runCatching {
+            refreshKeyIfNeeded()
+            executeWebRemixLyricsBrowse(browseId, videoId)
+        }.getOrNull()
+
+        return@withContext webRemixResult
+            ?: timedResult
+            ?: LyricsResult.Unavailable(videoId = videoId)
+    }
+
+    private fun executeWebRemixLyricsBrowse(browseId: String, videoId: String): LyricsResult? {
+        val url = "$baseUrl/browse?key=$apiKey"
+        val body = buildJsonObject {
+            put("context", buildContext())
+            put("browseId", browseId)
+        }
+        val req = createBaseRequestBuilder(url)
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("InnerTube browse (lyrics) failed with HTTP ${resp.code}")
+            }
+            val parsed = json.parseToJsonElement(resp.body?.string() ?: "{}").jsonObject
+            return InnerTubeParser.parsePlainLyrics(parsed, videoId)
+                ?: InnerTubeParser.parseTimedLyrics(parsed, videoId)
+        }
+    }
+
+    /**
+     * Queries InnerTube `/youtubei/v1/player` to extract track loudness (`playerConfig.audioConfig.loudnessDb`,
+     * relative to -14 LUFS) without altering playback stream routing.
+     */
+    suspend fun fetchLoudnessDb(videoId: String): Float? = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext null
+        runCatching { executeFetchLoudnessDb(videoId) }.getOrNull() ?: runCatching {
+            refreshKeyIfNeeded()
+            executeFetchLoudnessDb(videoId)
+        }.getOrNull()
+    }
+
+    private fun executeFetchLoudnessDb(videoId: String): Float? {
+        val url = "$baseUrl/player?key=$apiKey"
+        val body = buildJsonObject {
+            put("context", buildAndroidMusicContext())
+            put("videoId", videoId)
+        }
+        val req = createAndroidMusicRequestBuilder(url)
+            .post(body.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("InnerTube player failed with HTTP ${resp.code}")
+            }
+            val raw = resp.body?.string() ?: return null
+            val parsed = json.parseToJsonElement(raw).jsonObject
+            return InnerTubeParser.parseLoudnessDb(parsed)
+        }
     }
 }

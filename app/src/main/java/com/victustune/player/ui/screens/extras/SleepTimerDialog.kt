@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.victustune.player.ui.components.LiquidGlassButton
 import com.victustune.player.ui.theme.*
 
 @Composable
@@ -33,7 +34,7 @@ fun SleepTimerDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (remainingSeconds != null && remainingSeconds > 0) {
                     val minutes = remainingSeconds / 60
@@ -45,17 +46,17 @@ fun SleepTimerDialog(
                         fontWeight = FontWeight.SemiBold
                     )
 
-                    Button(
+                    LiquidGlassButton(
                         onClick = {
                             onCancelTimer()
                             onDismiss()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                        shape = RoundedCornerShape(12.dp),
+                        text = "Turn Off Timer",
+                        isPrimary = true,
+                        accentColor = Color(0xFFEF4444),
+                        useLiveBackdrop = false,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Turn Off Timer", color = Color.White)
-                    }
+                    )
                 } else {
                     Text(
                         text = "Stop playback automatically after:",
@@ -64,25 +65,29 @@ fun SleepTimerDialog(
                     )
 
                     presets.forEach { minutes ->
-                        OutlinedButton(
+                        LiquidGlassButton(
                             onClick = {
                                 onSetTimerMinutes(minutes)
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            text = "$minutes minutes",
+                            isPrimary = false,
+                            useLiveBackdrop = false,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("$minutes minutes")
-                        }
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close", color = TextSecondary)
-            }
+            LiquidGlassButton(
+                onClick = onDismiss,
+                text = "Close",
+                isPrimary = false,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                minHeight = 34.dp,
+                useLiveBackdrop = false
+            )
         },
         containerColor = DarkSurface
     )

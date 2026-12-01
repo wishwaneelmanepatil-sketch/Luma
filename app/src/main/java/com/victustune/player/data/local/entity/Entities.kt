@@ -128,11 +128,45 @@ data class DownloadedTrackEntity(
     val status: String = "QUEUED", // QUEUED, DOWNLOADING, COMPLETED, FAILED
     val progress: Float = 0f,
     val sizeBytes: Long = 0L,
-    val downloadedAt: Long = System.currentTimeMillis()
+    val downloadedAt: Long = System.currentTimeMillis(),
+    val sourceType: String = "YOUTUBE_MUSIC", // YOUTUBE_MUSIC, LOCAL, ARCHIVE
+    val localAudioPath: String? = null,
+    val formatLabel: String? = null,
+    val isStandaloneDownload: Boolean = true
 ) {
     fun toSong(): Song {
-        val artUri = artworkPath?.let { Uri.fromFile(java.io.File(it)) }
-            ?: thumbnailUrl?.let { Uri.parse(it) }
+        val localArtFile = artworkPath?.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+        val artUri = if (localArtFile != null && localArtFile.exists()) {
+            Uri.fromFile(localArtFile)
+        } else {
+            thumbnailUrl?.let { Uri.parse(it) }
+        }
+
+        val resolvedLocalUri = localAudioPath?.takeIf { it.isNotBlank() }?.let { path ->
+            when {
+                path.startsWith("content://") || path.startsWith("file://") -> Uri.parse(path)
+                else -> {
+                    val f = java.io.File(path)
+                    if (f.exists()) Uri.fromFile(f) else null
+                }
+            }
+        }
+
+        if (sourceType == "LOCAL" && resolvedLocalUri != null) {
+            return Song(
+                id = songId,
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = durationMs,
+                contentUri = resolvedLocalUri,
+                albumArtUri = artUri,
+                sizeBytes = sizeBytes,
+                isDownloaded = true,
+                source = TrackSource.Local(resolvedLocalUri)
+            )
+        }
+
         return Song(
             id = songId,
             title = title,
@@ -145,7 +179,7 @@ data class DownloadedTrackEntity(
             isDownloaded = (status == "COMPLETED"),
             source = TrackSource.Remote(
                 videoId = videoId,
-                thumbnailUrl = thumbnailUrl
+                thumbnailUrl = artUri?.toString() ?: thumbnailUrl
             )
         )
     }
@@ -154,9 +188,12 @@ data class DownloadedTrackEntity(
         fun fromSong(
             song: Song,
             status: String = "QUEUED",
-            artworkPath: String? = null
+            artworkPath: String? = null,
+            isStandaloneDownload: Boolean = true,
+            formatLabel: String? = null
         ): DownloadedTrackEntity {
-            val vid = song.remoteVideoId ?: song.id.toString()
+            val vid = song.remoteVideoId ?: if (!song.isRemote) "local_${song.id}" else song.id.toString()
+            val isLocal = !song.isRemote
             return DownloadedTrackEntity(
                 videoId = vid,
                 songId = song.id,
@@ -166,10 +203,14 @@ data class DownloadedTrackEntity(
                 durationMs = song.durationMs,
                 thumbnailUrl = song.albumArtUri?.toString(),
                 artworkPath = artworkPath,
-                status = status,
-                progress = if (status == "COMPLETED") 100f else 0f,
+                status = if (isLocal) "COMPLETED" else status,
+                progress = if (isLocal || status == "COMPLETED") 100f else 0f,
                 sizeBytes = song.sizeBytes,
-                downloadedAt = System.currentTimeMillis()
+                downloadedAt = System.currentTimeMillis(),
+                sourceType = if (isLocal) "LOCAL" else "YOUTUBE_MUSIC",
+                localAudioPath = if (isLocal) song.contentUri.toString() else null,
+                formatLabel = formatLabel,
+                isStandaloneDownload = isStandaloneDownload
             )
         }
     }

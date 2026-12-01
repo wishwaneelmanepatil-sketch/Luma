@@ -72,4 +72,28 @@ class StreamResolverTest {
         assertEquals("opus", selected.id)
         assertEquals(MediaFormat.OPUS, selected.format)
     }
+
+    @Test
+    fun testAutoSelectsHighestBitrateAndCellularDataSaverStepsDownTo128k() {
+        val resolver = StreamResolver()
+        val opusLow = createStream("low", MediaFormat.OPUS, 50_000, "https://stream/50.opus")
+        val opusMed = createStream("med", MediaFormat.OPUS, 128_000, "https://stream/128.opus")
+        val opusHigh = createStream("high", MediaFormat.OPUS, 256_000, "https://stream/256.opus")
+
+        val autoBest = resolver.selectBestAudioStream(
+            listOf(opusLow, opusMed, opusHigh),
+            AudioQuality.AUTO,
+            cellularDataSaver = false
+        )
+        assertEquals("high", autoBest.id)
+        assertEquals(256_000, autoBest.averageBitrate)
+
+        val cellularSaved = resolver.selectBestAudioStream(
+            listOf(opusLow, opusMed, opusHigh),
+            AudioQuality.AUTO,
+            cellularDataSaver = true
+        )
+        assertEquals("med", cellularSaved.id)
+        assertEquals(128_000, cellularSaved.averageBitrate)
+    }
 }
