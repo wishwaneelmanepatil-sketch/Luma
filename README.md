@@ -42,10 +42,10 @@
 ## Building & Testing
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest assembleRelease
 ```
 
-The compiled APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
+The signed release APK is output to `app/build/outputs/apk/release/app-release.apk`.
 
 ---
 

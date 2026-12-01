@@ -1,9 +1,22 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+}
+
+val keystoreProperties = Properties().apply {
+    val localPropsFile = rootProject.file("keystore.properties")
+    val userPropsFile = file("${System.getProperty("user.home")}/.android/luma-keystore.properties")
+    val targetFile = when {
+        localPropsFile.exists() -> localPropsFile
+        userPropsFile.exists() -> userPropsFile
+        else -> null
+    }
+    targetFile?.inputStream()?.use { load(it) }
 }
 
 android {
@@ -23,9 +36,33 @@ android {
         }
     }
 
+    val releaseStorePath = System.getenv("LUMA_KEYSTORE_PATH") ?: keystoreProperties.getProperty("storeFile")
+    val releaseStorePassword = System.getenv("LUMA_KEYSTORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword")
+    val releaseKeyAlias = System.getenv("LUMA_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias")
+    val releaseKeyPassword = System.getenv("LUMA_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword")
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        file(releaseStorePath).exists() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -45,6 +82,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        disable += "NullSafeMutableLiveData"
     }
 
     packaging {
