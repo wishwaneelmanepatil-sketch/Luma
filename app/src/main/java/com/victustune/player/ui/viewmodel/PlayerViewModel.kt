@@ -22,6 +22,10 @@ import com.victustune.player.data.remote.innertube.SearchFilter
 import com.victustune.player.data.repository.AudioRepository
 import com.victustune.player.data.lyrics.LyricsRepository
 import com.victustune.player.data.lyrics.LyricsResult
+import com.victustune.player.data.recap.LumaRecapData
+import com.victustune.player.data.recap.RecapRepository
+import com.victustune.player.data.recap.RecapTimeframe
+import com.victustune.player.data.recap.RecapTrackStat
 import com.victustune.player.data.repository.PlaylistRepository
 import com.victustune.player.data.repository.StreamingRepository
 import com.victustune.player.data.transfer.ExportFormat
@@ -79,8 +83,24 @@ class PlayerViewModel(
     private val playlistImporter: PlaylistImporter,
     private val playlistExporter: PlaylistExporter,
     private val spatialAudioController: SpatialAudioController,
-    private val eqAudioController: EqAudioController
+    private val eqAudioController: EqAudioController,
+    private val recapRepository: RecapRepository
 ) : ViewModel() {
+
+    // Luma Recap state
+    private val _recapTimeframe = MutableStateFlow(RecapTimeframe.THIS_MONTH)
+    val recapTimeframe: StateFlow<RecapTimeframe> = _recapTimeframe.asStateFlow()
+
+    private var userChangedRecapTimeframe = false
+
+    private val _isRecapDemoMode = MutableStateFlow(false)
+    val isRecapDemoMode: StateFlow<Boolean> = _isRecapDemoMode.asStateFlow()
+
+    val recapTotalEventCount: StateFlow<Int> = recapRepository.observeTotalEventCount()
+        .stateIn(viewModelScope, SharingStarted.Lazily, 0)
+
+    val recapPreviewMinutes: StateFlow<Int> = recapRepository.observeMonthlySummaryMinutes()
+        .stateIn(viewModelScope, SharingStarted.Lazily, 0)
 
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnline
 
@@ -152,6 +172,23 @@ class PlayerViewModel(
             .map { list -> list.filter { it.status == "DOWNLOADING" || it.status == "QUEUED" } }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Reactive Luma Recap snapshot (real local Room analytics or in-memory Demo showcase)
+    val recapData: StateFlow<LumaRecapData> = combine(
+        recapRepository.observeRecap(_recapTimeframe),
+        _isRecapDemoMode,
+        _recapTimeframe,
+        audioRepository.songsFlow
+    ) { realData, demoMode, timeframe, deviceSongs ->
+        if (demoMode) {
+            val hints = deviceSongs.mapNotNull { it.albumArtUri?.toString() }.distinct().take(5)
+            recapRepository.buildDemoRecap(timeframe = timeframe, artworkHints = hints)
+        } else {
+            realData
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LumaRecapData())
 
     // Local library
     val songs: StateFlow<List<Song>> = audioRepository.songsFlow
@@ -866,6 +903,77 @@ class PlayerViewModel(
         }
     }
 
+    fun selectRecapTimeframe(timeframe: RecapTimeframe) {
+        userChangedRecapTimeframe = true
+        _recapTimeframe.value = timeframe
+    }
+
+    fun setRecapDemoMode(enabled: Boolean) {
+        _isRecapDemoMode.value = enabled
+    }
+
+    fun prepareRecapOnOpen() {
+        _isRecapDemoMode.value = false
+        if (!userChangedRecapTimeframe) {
+            val currentHasEnough = recapData.value.hasEnoughHistory
+            val totalEvents = recapTotalEventCount.value
+            if (!currentHasEnough && totalEvents >= LumaRecapData.MIN_REQUIRED_PLAYS) {
+                _recapTimeframe.value = RecapTimeframe.ALL_TIME
+            }
+        }
+    }
+
+    fun clearRecapHistory() {
+        viewModelScope.launch {
+            recapRepository.clearRecapHistory()
+            _transferMessage.tryEmit("Luma Recap listening history cleared")
+        }
+    }
+
+    fun playRecapTrack(stat: RecapTrackStat) {
+        if (stat.trackId.startsWith("demo_")) {
+            _transferMessage.tryEmit("Preview Demo track — listen to your music to stream real top anthems")
+            return
+        }
+
+        val matchingLocal = if (stat.trackId.startsWith("local_")) {
+            val songId = stat.trackId.removePrefix("local_").toLongOrNull()
+            songs.value.find { it.id == songId } ?: downloadedSongs.value.find { it.id == songId }
+        } else {
+            downloadedSongs.value.find { it.remoteVideoId == stat.trackId || it.id.toString() == stat.trackId }
+        }
+
+        if (matchingLocal != null) {
+            playSong(matchingLocal, listOf(matchingLocal), sourceTitle = "Luma Recap · #1 Anthem")
+            return
+        }
+
+        val resolvedRemote = Song.fromRemote(
+            videoId = stat.trackId,
+            title = stat.title,
+            artist = stat.artist,
+            album = stat.album ?: "Online Stream",
+            durationMs = stat.trackDurationMs,
+            thumbnailUrl = stat.artworkUrl
+        )
+        if (isOnline.value) {
+            playRemoteTrack(
+                RemoteTrack(
+                    videoId = stat.trackId,
+                    title = stat.title,
+                    artist = stat.artist,
+                    album = stat.album,
+                    durationMs = stat.trackDurationMs,
+                    thumbnailUrl = stat.artworkUrl
+                ),
+                autoRadio = true,
+                sourceTitle = "Luma Recap · #1 Anthem"
+            )
+        } else {
+            playSong(resolvedRemote, listOf(resolvedRemote), sourceTitle = "Luma Recap · #1 Anthem")
+        }
+    }
+
     companion object {
         fun factory(app: VictusTuneApp): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -885,7 +993,8 @@ class PlayerViewModel(
                     playlistImporter = container.playlistImporter,
                     playlistExporter = container.playlistExporter,
                     spatialAudioController = container.spatialAudioController,
-                    eqAudioController = container.eqAudioController
+                    eqAudioController = container.eqAudioController,
+                    recapRepository = container.recapRepository
                 ) as T
             }
         }

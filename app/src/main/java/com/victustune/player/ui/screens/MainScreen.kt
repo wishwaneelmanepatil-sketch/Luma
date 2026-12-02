@@ -56,6 +56,7 @@ import com.victustune.player.ui.screens.extras.SleepTimerDialog
 import com.victustune.player.ui.screens.library.*
 import com.victustune.player.ui.screens.nowplaying.NowPlayingSheet
 import com.victustune.player.ui.screens.nowplaying.QueueBottomSheet
+import com.victustune.player.ui.screens.recap.LumaRecapScreen
 import com.victustune.player.ui.screens.search.SearchScreen
 import com.victustune.player.ui.theme.*
 import com.victustune.player.ui.viewmodel.ExportTarget
@@ -78,6 +79,7 @@ sealed class SubScreen {
     object Equalizer : SubScreen()
     object Settings : SubScreen()
     object Login : SubScreen()
+    object Recap : SubScreen()
     data class AlbumDetail(val album: Album) : SubScreen()
     data class ArtistDetail(val artist: Artist) : SubScreen()
     data class PlaylistDetail(val playlist: Playlist) : SubScreen()
@@ -139,6 +141,12 @@ fun MainScreen(
     val downloadWifiOnly by viewModel.downloadWifiOnly.collectAsStateWithLifecycle()
     val downloadQuality by viewModel.downloadQuality.collectAsStateWithLifecycle()
     val importDialogState by viewModel.importDialogState.collectAsStateWithLifecycle()
+
+    val recapData by viewModel.recapData.collectAsStateWithLifecycle()
+    val recapTimeframe by viewModel.recapTimeframe.collectAsStateWithLifecycle()
+    val isRecapDemoMode by viewModel.isRecapDemoMode.collectAsStateWithLifecycle()
+    val recapPreviewMinutes by viewModel.recapPreviewMinutes.collectAsStateWithLifecycle()
+    val recapTotalEventCount by viewModel.recapTotalEventCount.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -328,7 +336,8 @@ fun MainScreen(
         val attachRootCapture = currentSubScreen !is SubScreen.Search &&
             currentSubScreen !is SubScreen.Equalizer &&
             currentSubScreen !is SubScreen.Settings &&
-            currentSubScreen !is SubScreen.Login
+            currentSubScreen !is SubScreen.Login &&
+            currentSubScreen !is SubScreen.Recap
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -342,7 +351,13 @@ fun MainScreen(
             AnimatedContent(
                 targetState = currentSubScreen,
                 transitionSpec = {
-                    if (targetState is SubScreen.Settings ||
+                    if (targetState is SubScreen.Recap) {
+                        (slideInVertically(tween(320)) { it / 8 } + fadeIn(tween(240))) togetherWith
+                            fadeOut(tween(180))
+                    } else if (initialState is SubScreen.Recap) {
+                        fadeIn(tween(220)) togetherWith
+                            (slideOutVertically(tween(260)) { it / 8 } + fadeOut(tween(180)))
+                    } else if (targetState is SubScreen.Settings ||
                         targetState is SubScreen.Equalizer ||
                         targetState is SubScreen.Login
                     ) {
@@ -391,6 +406,13 @@ fun MainScreen(
                                         thumbnailUrl = playlist.thumbnailUrl
                                     ))
                                 },
+                                recapPreviewMinutes = recapPreviewMinutes,
+                                recapTotalEventsCount = recapTotalEventCount,
+                                recapAccentColor = accentColor,
+                                onOpenRecap = {
+                                    viewModel.prepareRecapOnOpen()
+                                    navigateTo(SubScreen.Recap)
+                                },
                                 topContentPadding = mainTopPadding
                             )
                             MainTab.TRACKS -> TracksScreen(
@@ -427,6 +449,13 @@ fun MainScreen(
                                     } else {
                                         viewModel.downloadSong(song)
                                     }
+                                },
+                                recapPreviewMinutes = recapPreviewMinutes,
+                                recapTotalEventsCount = recapTotalEventCount,
+                                recapAccentColor = accentColor,
+                                onOpenRecap = {
+                                    viewModel.prepareRecapOnOpen()
+                                    navigateTo(SubScreen.Recap)
                                 },
                                 topContentPadding = mainTopPadding
                             )
@@ -651,7 +680,26 @@ fun MainScreen(
                             onImportPlaylist = { launchImportPicker() },
                             onExportFavorites = { exportTarget = ExportTarget.Favorites },
                             onExportDownloads = { exportTarget = ExportTarget.Downloads },
+                            recapPreviewMinutes = recapPreviewMinutes,
+                            recapTotalEventsCount = recapTotalEventCount,
+                            onOpenRecap = {
+                                viewModel.prepareRecapOnOpen()
+                                navigateTo(SubScreen.Recap)
+                            },
+                            onClearRecapHistory = { viewModel.clearRecapHistory() },
                             onBack = { navigateBack() }
+                        )
+                    }
+                    is SubScreen.Recap -> {
+                        LumaRecapScreen(
+                            recap = recapData,
+                            selectedTimeframe = recapTimeframe,
+                            isDemoMode = isRecapDemoMode,
+                            fallbackAccentColor = accentColor,
+                            onSelectTimeframe = { viewModel.selectRecapTimeframe(it) },
+                            onToggleDemoMode = { viewModel.setRecapDemoMode(it) },
+                            onPlayTrack = { stat -> viewModel.playRecapTrack(stat) },
+                            onClose = { navigateBack() }
                         )
                     }
                     is SubScreen.Login -> {
@@ -1084,7 +1132,8 @@ fun MainScreen(
 
         val showBottomChrome = !isNowPlayingExpanded &&
             currentSubScreen !is SubScreen.Login &&
-            currentSubScreen !is SubScreen.Settings
+            currentSubScreen !is SubScreen.Settings &&
+            currentSubScreen !is SubScreen.Recap
 
         // Subtle bottom edge scrim keeping dock & mini-player corners luminous over scrolling art
         if (showBottomChrome) {

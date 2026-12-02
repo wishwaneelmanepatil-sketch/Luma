@@ -16,6 +16,8 @@ import com.victustune.player.data.local.dao.SyncedPlaylistDao
 import com.victustune.player.data.local.downloads.DownloadedPlaylistDao
 import com.victustune.player.data.local.downloads.DownloadedPlaylistEntity
 import com.victustune.player.data.local.downloads.DownloadedPlaylistTrackCrossRef
+import com.victustune.player.data.local.recap.ListeningEventDao
+import com.victustune.player.data.local.recap.ListeningEventEntity
 import com.victustune.player.data.local.entity.DownloadedTrackEntity
 import com.victustune.player.data.local.entity.FavoriteEntity
 import com.victustune.player.data.local.entity.HistoryEntity
@@ -39,9 +41,10 @@ import com.victustune.player.data.lyrics.LyricsEntity
         SavedTrackEntity::class,
         LyricsEntity::class,
         DownloadedPlaylistEntity::class,
-        DownloadedPlaylistTrackCrossRef::class
+        DownloadedPlaylistTrackCrossRef::class,
+        ListeningEventEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class VictusTuneDatabase : RoomDatabase() {
@@ -54,6 +57,7 @@ abstract class VictusTuneDatabase : RoomDatabase() {
     abstract fun savedTrackDao(): SavedTrackDao
     abstract fun lyricsDao(): LyricsDao
     abstract fun downloadedPlaylistDao(): DownloadedPlaylistDao
+    abstract fun listeningEventDao(): ListeningEventDao
 
     companion object {
         @Volatile
@@ -119,6 +123,32 @@ abstract class VictusTuneDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `listening_events` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `trackId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT,
+                        `artworkUrl` TEXT,
+                        `localArtworkPath` TEXT,
+                        `sourceType` TEXT NOT NULL,
+                        `trackDurationMs` INTEGER NOT NULL,
+                        `listenedMs` INTEGER NOT NULL,
+                        `completedAt` INTEGER NOT NULL,
+                        `hourOfDay` INTEGER NOT NULL,
+                        `dayOfWeek` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_listening_events_completedAt` ON `listening_events` (`completedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_listening_events_trackId` ON `listening_events` (`trackId`)")
+            }
+        }
+
         fun getInstance(context: Context): VictusTuneDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -126,7 +156,7 @@ abstract class VictusTuneDatabase : RoomDatabase() {
                     VictusTuneDatabase::class.java,
                     "victustune_database"
                 )
-                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

@@ -30,6 +30,7 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.victustune.player.AppContainer
 import com.victustune.player.VictusTuneApp
 import com.victustune.player.audio.EqAudioController
 import com.victustune.player.audio.LoudnessNormalizer
@@ -37,7 +38,10 @@ import com.victustune.player.audio.SpatialAudioController
 import com.victustune.player.audio.dsp.EqAudioProcessor
 import com.victustune.player.audio.dsp.SpatialAudioProcessor
 import com.victustune.player.data.local.datastore.PreferencesManager
+import com.victustune.player.data.local.recap.ListeningEventEntity
 import com.victustune.player.data.model.LoopRegion
+import com.victustune.player.data.recap.ListeningSessionTracker
+import com.victustune.player.data.recap.TrackedTrackMeta
 import com.victustune.player.data.remote.extractor.StreamResolver
 import com.victustune.player.playback.LoopSessionCommands.toSessionBundle
 import com.victustune.player.playback.cache.MediaCacheManager
@@ -78,6 +82,8 @@ class PlaybackService : MediaSessionService() {
     private var eqAudioController: EqAudioController? = null
     private var loudnessNormalizer: LoudnessNormalizer? = null
     private var preferencesManager: PreferencesManager? = null
+    private var appContainer: AppContainer? = null
+    private val listeningTracker = ListeningSessionTracker()
 
     private lateinit var audioAttributes: AudioAttributes
     private lateinit var mediaSourceFactory: DefaultMediaSourceFactory
@@ -98,12 +104,18 @@ class PlaybackService : MediaSessionService() {
         var equalizerController: EqualizerController = EqualizerController()
         var streamResolver: StreamResolver = StreamResolver()
         const val EXTRA_LOUDNESS_DB = "extra_loudness_db"
+        const val EXTRA_RECAP_TRACK_ID = "extra_recap_track_id"
+        const val EXTRA_RECAP_SOURCE_TYPE = "extra_recap_source_type"
+        const val EXTRA_RECAP_ARTWORK_URL = "extra_recap_artwork_url"
+        const val EXTRA_RECAP_LOCAL_ARTWORK_PATH = "extra_recap_local_artwork_path"
+        const val EXTRA_RECAP_DURATION_MS = "extra_recap_duration_ms"
     }
 
     private val activePlayerListener = object : Player.Listener {
         @OptIn(UnstableApi::class)
         override fun onTracksChanged(tracks: Tracks) {
             val current = activeManaged ?: return
+            listeningTracker.updateDuration(current.exoPlayer.duration)
             val selectedAudioFormat = extractSelectedAudioFormat(tracks)
             spatialAudioController?.onActiveTrackChanged(selectedAudioFormat, audioAttributes)
 
@@ -128,10 +140,24 @@ class PlaybackService : MediaSessionService() {
                 cancelCrossfade()
             }
             val current = activeManaged ?: return
+            if (!isPromotingCrossfade) {
+                startOrTransitionListeningSession(current.exoPlayer, mediaItem)
+            }
             applyTrackLoudnessNormalization(current, mediaItem, current.exoPlayer.currentTracks)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val exo = activeManaged?.exoPlayer
+            if (isPlaying && !listeningTracker.hasActiveSession() && exo?.currentMediaItem != null) {
+                startOrTransitionListeningSession(exo, exo.currentMediaItem)
+            } else {
+                listeningTracker.onIsPlayingChanged(isPlaying, nowElapsed)
+            }
+            if (exo != null && exo.duration > 0L) {
+                listeningTracker.updateDuration(exo.duration)
+            }
+
             if (!isPlaying) {
                 if (!isPromotingCrossfade) {
                     cancelCrossfade()
@@ -143,6 +169,13 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            val exo = activeManaged?.exoPlayer
+            if (playbackState == Player.STATE_READY && exo != null) {
+                listeningTracker.updateDuration(exo.duration)
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                flushAndPersistListeningSession()
+            }
             if ((playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) &&
                 !isPromotingCrossfade
             ) {
@@ -215,11 +248,12 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        val appContainer = (applicationContext as? VictusTuneApp)?.container
-        spatialAudioController = appContainer?.spatialAudioController
-        eqAudioController = appContainer?.eqAudioController
-        loudnessNormalizer = appContainer?.loudnessNormalizer
-        preferencesManager = appContainer?.preferencesManager
+        val container = (applicationContext as? VictusTuneApp)?.container
+        this.appContainer = container
+        spatialAudioController = container?.spatialAudioController
+        eqAudioController = container?.eqAudioController
+        loudnessNormalizer = container?.loudnessNormalizer
+        preferencesManager = container?.preferencesManager
         spatialAudioController?.start()
 
         audioAttributes = AudioAttributes.Builder()
@@ -558,6 +592,13 @@ class PlaybackService : MediaSessionService() {
                 spatialAudioController?.onActiveTrackChanged(selectedAudioFormat, audioAttributes)
                 applyTrackLoudnessNormalization(incoming, inExo.currentMediaItem, inExo.currentTracks)
 
+                val promotedPlayedMs = (SystemClock.elapsedRealtime() - fadeStartMs).coerceAtLeast(0L)
+                startOrTransitionListeningSession(
+                    exoPlayer = inExo,
+                    mediaItem = inExo.currentMediaItem,
+                    initialListenedMs = promotedPlayedMs
+                )
+
                 releaseManagedPlayer(outgoing)
                 isPromotingCrossfade = false
                 isCrossfading = false
@@ -734,7 +775,90 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun startOrTransitionListeningSession(
+        exoPlayer: ExoPlayer,
+        mediaItem: MediaItem?,
+        initialListenedMs: Long = 0L
+    ) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val meta = extractTrackedTrackMeta(exoPlayer, mediaItem)
+        val completed = if (meta != null) {
+            listeningTracker.onTrackStarted(
+                meta = meta,
+                isPlaying = exoPlayer.isPlaying,
+                elapsedRealtimeMs = nowElapsed,
+                wallClockEpochMs = nowWall,
+                initialListenedMs = initialListenedMs
+            )
+        } else {
+            listeningTracker.flushAndClear(nowElapsed, nowWall)
+        }
+        completed?.let { appContainer?.persistListeningEvent(it) }
+    }
+
+    private fun flushAndPersistListeningSession() {
+        val completed = listeningTracker.flushAndClear(
+            elapsedRealtimeMs = SystemClock.elapsedRealtime(),
+            wallClockEpochMs = System.currentTimeMillis()
+        )
+        completed?.let { appContainer?.persistListeningEvent(it) }
+    }
+
+    private fun extractTrackedTrackMeta(exoPlayer: ExoPlayer, mediaItem: MediaItem?): TrackedTrackMeta? {
+        if (mediaItem == null) return null
+        val metadata = mediaItem.mediaMetadata
+        val title = metadata.title?.toString()?.trim().orEmpty()
+        if (title.isBlank()) return null
+
+        val artist = metadata.artist?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+        val album = metadata.albumTitle?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        val extras = metadata.extras
+        val rawUri = mediaItem.localConfiguration?.uri
+        val rawUriString = rawUri?.toString().orEmpty()
+
+        val canonicalTrackId = extras?.getString(EXTRA_RECAP_TRACK_ID)?.takeIf { it.isNotBlank() }
+            ?: when {
+                rawUri?.scheme == "stream" -> rawUri.host ?: rawUri.schemeSpecificPart.removePrefix("//")
+                mediaItem.mediaId.isNotBlank() && mediaItem.mediaId.all { it.isDigit() } -> "local_${mediaItem.mediaId}"
+                mediaItem.mediaId.isNotBlank() -> mediaItem.mediaId
+                rawUriString.isNotBlank() -> rawUriString
+                else -> "${artist.lowercase()}_${title.lowercase()}"
+            }
+
+        val sourceType = extras?.getString(EXTRA_RECAP_SOURCE_TYPE)?.takeIf { it.isNotBlank() }
+            ?: when {
+                rawUriString.contains("archive.org", ignoreCase = true) ||
+                    canonicalTrackId.startsWith("archive_", ignoreCase = true) ->
+                    ListeningEventEntity.SOURCE_ARCHIVE
+                rawUri?.scheme == "stream" -> ListeningEventEntity.SOURCE_YOUTUBE_MUSIC
+                else -> ListeningEventEntity.SOURCE_LOCAL
+            }
+
+        val artUri = metadata.artworkUri
+        val localArtPath = extras?.getString(EXTRA_RECAP_LOCAL_ARTWORK_PATH)?.takeIf { it.isNotBlank() }
+            ?: artUri?.takeIf { it.scheme == "file" }?.path
+        val artworkUrl = extras?.getString(EXTRA_RECAP_ARTWORK_URL)?.takeIf { it.isNotBlank() }
+            ?: artUri?.takeIf { it.scheme != "file" }?.toString()
+
+        val exoDuration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+        val extraDuration = extras?.getLong(EXTRA_RECAP_DURATION_MS, 0L)?.takeIf { it > 0L } ?: 0L
+        val durationMs = if (exoDuration > 0L) exoDuration else extraDuration
+
+        return TrackedTrackMeta(
+            trackId = canonicalTrackId,
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUrl = artworkUrl,
+            localArtworkPath = localArtPath,
+            sourceType = sourceType,
+            trackDurationMs = durationMs
+        )
+    }
+
     override fun onDestroy() {
+        flushAndPersistListeningSession()
         stopCrossfadeWatcher()
         cancelCrossfade()
         loudnessJob?.cancel()

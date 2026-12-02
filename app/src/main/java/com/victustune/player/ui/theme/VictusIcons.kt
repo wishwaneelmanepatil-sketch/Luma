@@ -1345,4 +1345,120 @@ object VictusIcons {
             }.build()
             return _offlinePin!!
         }
+
+    private var _autoAwesome: ImageVector? = null
+    val AutoAwesome: ImageVector
+        get() {
+            if (_autoAwesome != null) return _autoAwesome!!
+            _autoAwesome = ImageVector.Builder(
+                name = "AutoAwesome",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                moveTo(19f, 9f)
+                lineToRelative(1.25f, -2.75f)
+                lineTo(23f, 5f)
+                lineToRelative(-2.75f, -1.25f)
+                lineTo(19f, 1f)
+                lineToRelative(-1.25f, 2.75f)
+                lineTo(15f, 5f)
+                lineToRelative(2.75f, 1.25f)
+                close()
+                moveTo(11.5f, 9.5f)
+                lineTo(9f, 4f)
+                lineTo(6.5f, 9.5f)
+                lineTo(1f, 12f)
+                lineToRelative(5.5f, 2.5f)
+                lineTo(9f, 20f)
+                lineToRelative(2.5f, -5.5f)
+                lineTo(17f, 12f)
+                close()
+                moveTo(19f, 15f)
+                lineToRelative(-1.25f, 2.75f)
+                lineTo(15f, 19f)
+                lineToRelative(2.75f, 1.25f)
+                lineTo(19f, 23f)
+                lineToRelative(1.25f, -2.75f)
+                lineTo(23f, 19f)
+                lineToRelative(-2.75f, -1.25f)
+                close()
+            }.build()
+            return _autoAwesome!!
+        }
+
+    private var _saveAlt: ImageVector? = null
+    val SaveAlt: ImageVector
+        get() {
+            if (_saveAlt != null) return _saveAlt!!
+            _saveAlt = ImageVector.Builder(
+                name = "SaveAlt",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                moveTo(19f, 12f)
+                verticalLineToRelative(7f)
+                horizontalLineTo(5f)
+                verticalLineToRelative(-7f)
+                horizontalLineTo(3f)
+                verticalLineToRelative(7f)
+                curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
+                horizontalLineToRelative(14f)
+                curveToRelative(1.1f, 0f, 2f, -0.9f, 2f, -2f)
+                verticalLineToRelative(-7f)
+                horizontalLineToRelative(-2f)
+                close()
+                moveTo(13f, 12.67f)
+                lineToRelative(2.59f, -2.58f)
+                lineTo(17f, 11.5f)
+                lineToRelative(-5f, 5f)
+                lineToRelative(-5f, -5f)
+                lineToRelative(1.41f, -1.41f)
+                lineTo(11f, 12.67f)
+                verticalLineTo(3f)
+                horizontalLineToRelative(2f)
+                close()
+            }.build()
+            return _saveAlt!!
+        }
+
+    private var _share: ImageVector? = null
+    val Share: ImageVector
+        get() {
+            if (_share != null) return _share!!
+            _share = ImageVector.Builder(
+                name = "Share",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                moveTo(18f, 16.08f)
+                curveToRelative(-0.76f, 0f, -1.44f, 0.3f, -1.96f, 0.77f)
+                lineTo(8.91f, 12.7f)
+                curveToRelative(0.05f, -0.23f, 0.09f, -0.46f, 0.09f, -0.7f)
+                reflectiveCurveToRelative(-0.04f, -0.47f, -0.09f, -0.7f)
+                lineToRelative(7.05f, -4.11f)
+                curveToRelative(0.54f, 0.5f, 1.25f, 0.81f, 2.04f, 0.81f)
+                curveToRelative(1.66f, 0f, 3f, -1.34f, 3f, -3f)
+                reflectiveCurveToRelative(-1.34f, -3f, -3f, -3f)
+                reflectiveCurveToRelative(-3f, 1.34f, -3f, 3f)
+                curveToRelative(0f, 0.24f, 0.04f, 0.47f, 0.09f, 0.7f)
+                lineTo(8.04f, 9.81f)
+                curveTo(7.5f, 9.31f, 6.79f, 9f, 6f, 9f)
+                curveToRelative(-1.66f, 0f, -3f, 1.34f, -3f, 3f)
+                reflectiveCurveToRelative(1.34f, 3f, 3f, 3f)
+                curveToRelative(0.79f, 0f, 1.5f, -0.31f, 2.04f, -0.81f)
+                lineToRelative(7.12f, 4.16f)
+                curveToRelative(-0.05f, 0.21f, -0.08f, 0.43f, -0.08f, 0.65f)
+                curveToRelative(0f, 1.61f, 1.31f, 2.92f, 2.92f, 2.92f)
+                reflectiveCurveToRelative(2.92f, -1.31f, 2.92f, -2.92f)
+                reflectiveCurveToRelative(-1.31f, -2.92f, -2.92f, -2.92f)
+                close()
+            }.build()
+            return _share!!
+        }
 }

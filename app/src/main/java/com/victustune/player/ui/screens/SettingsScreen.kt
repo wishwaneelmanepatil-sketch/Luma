@@ -125,6 +125,10 @@ fun SettingsScreen(
     onImportPlaylist: () -> Unit,
     onExportFavorites: () -> Unit,
     onExportDownloads: () -> Unit,
+    recapPreviewMinutes: Int = 0,
+    recapTotalEventsCount: Int = 0,
+    onOpenRecap: () -> Unit = {},
+    onClearRecapHistory: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -191,6 +195,36 @@ fun SettingsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                item(key = "section_recap_entry") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LumaRecapEntryBanner(
+                            previewMinutes = recapPreviewMinutes,
+                            totalEventsCount = recapTotalEventsCount,
+                            accentColor = accentColor,
+                            onClick = onOpenRecap,
+                            compact = true,
+                            useLiveBackdrop = false
+                        )
+                        if (recapTotalEventsCount > 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = onClearRecapHistory,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Reset Recap History",
+                                        color = TextTertiary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // =========================================================
                 // 1. APPEARANCE & LIQUID GLASS
                 // =========================================================

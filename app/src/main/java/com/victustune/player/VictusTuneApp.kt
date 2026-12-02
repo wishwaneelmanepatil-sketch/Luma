@@ -21,6 +21,7 @@ import com.victustune.player.data.remote.extractor.StreamResolver
 import com.victustune.player.data.remote.innertube.InnerTubeClient
 import com.victustune.player.data.repository.AudioRepository
 import com.victustune.player.data.lyrics.LyricsRepository
+import com.victustune.player.data.recap.RecapRepository
 import com.victustune.player.data.repository.PlaylistRepository
 import com.victustune.player.data.repository.StreamingRepository
 import com.victustune.player.playback.EqualizerController
@@ -146,6 +147,41 @@ class AppContainer(application: Application) {
             lyricsDao = database.lyricsDao(),
             innerTubeClient = innerTubeClient
         )
+    }
+
+    val recapRepository: RecapRepository by lazy {
+        RecapRepository(listeningEventDao = database.listeningEventDao())
+    }
+
+    fun persistListeningEvent(event: com.victustune.player.data.local.recap.ListeningEventEntity) {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                var resolved = event
+                if (resolved.localArtworkPath == null || resolved.sourceType == com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_YOUTUBE_MUSIC) {
+                    val downloaded = database.downloadedTrackDao().getTrackSync(resolved.trackId)
+                    if (downloaded != null) {
+                        val artPath = resolved.localArtworkPath
+                            ?: downloaded.artworkPath?.takeIf { path ->
+                                path.isNotBlank() && java.io.File(path).exists()
+                            }
+                        val nextSource = when {
+                            downloaded.sourceType == "ARCHIVE" ->
+                                com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_ARCHIVE
+                            downloaded.status == "COMPLETED" ->
+                                com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_DOWNLOADED
+                            else -> resolved.sourceType
+                        }
+                        resolved = resolved.copy(
+                            localArtworkPath = artPath,
+                            artworkUrl = resolved.artworkUrl ?: downloaded.thumbnailUrl,
+                            sourceType = nextSource
+                        )
+                    }
+                }
+                database.listeningEventDao().insertEvent(resolved)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     val spatialAudioProcessor: SpatialAudioProcessor by lazy {

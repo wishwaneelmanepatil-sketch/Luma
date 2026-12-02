@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.victustune.player.data.model.*
 import com.victustune.player.ui.components.LiquidGlassButton
+import com.victustune.player.ui.components.LumaRecapEntryBanner
 import com.victustune.player.ui.components.MarqueeText
 import com.victustune.player.ui.theme.*
 import com.victustune.player.ui.viewmodel.ExploreUiState
@@ -43,6 +44,10 @@ fun ExploreScreen(
     onAlbumClick: (RemoteAlbum) -> Unit,
     onArtistClick: (RemoteArtist) -> Unit,
     onPlaylistClick: (RemotePlaylist) -> Unit,
+    recapPreviewMinutes: Int = 0,
+    recapTotalEventsCount: Int = 0,
+    recapAccentColor: Color = VividCyan,
+    onOpenRecap: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -59,30 +64,45 @@ fun ExploreScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .padding(top = topContentPadding + 12.dp, start = 20.dp, end = 20.dp, bottom = 184.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = "Unable to load Explore feed",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = exploreState.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    LiquidGlassButton(
-                        onClick = onRetry,
-                        text = "Retry",
-                        leadingIcon = Icons.Default.Refresh,
-                        isPrimary = true,
-                        accentColor = VividCyan,
+                    LumaRecapEntryBanner(
+                        previewMinutes = recapPreviewMinutes,
+                        totalEventsCount = recapTotalEventsCount,
+                        accentColor = recapAccentColor,
+                        onClick = onOpenRecap,
                         useLiveBackdrop = false
                     )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "Unable to load Explore feed",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = exploreState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        LiquidGlassButton(
+                            onClick = onRetry,
+                            text = "Retry",
+                            leadingIcon = Icons.Default.Refresh,
+                            isPrimary = true,
+                            accentColor = VividCyan,
+                            useLiveBackdrop = false
+                        )
+                    }
                 }
             }
             is ExploreUiState.Success -> {
@@ -92,6 +112,16 @@ fun ExploreScreen(
                     contentPadding = PaddingValues(top = topContentPadding + 12.dp, bottom = 184.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp)
                 ) {
+                    item(key = "home_luma_recap_banner", contentType = "recap_banner") {
+                        LumaRecapEntryBanner(
+                            previewMinutes = recapPreviewMinutes,
+                            totalEventsCount = recapTotalEventsCount,
+                            accentColor = recapAccentColor,
+                            onClick = onOpenRecap,
+                            useLiveBackdrop = false,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
                     itemsIndexed(
                         items = result.sections,
                         key = { index, section -> "${index}_${section.title}" },

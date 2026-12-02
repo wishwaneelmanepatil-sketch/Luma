@@ -25,6 +25,7 @@ import com.victustune.player.data.model.PlaybackUiState
 import com.victustune.player.data.model.QueueEntry
 import com.victustune.player.data.model.RepeatMode
 import com.victustune.player.data.model.Song
+import com.victustune.player.data.model.TrackSource
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -575,11 +576,41 @@ class MusicController(
     }
 
     private fun songToMediaItem(song: Song): MediaItem {
+        val rawContent = song.contentUri.toString()
+        val canonicalTrackId = song.remoteVideoId?.takeIf { it.isNotBlank() } ?: "local_${song.id}"
+        val sourceType = when {
+            rawContent.contains("archive.org", ignoreCase = true) ||
+                song.remoteVideoId?.startsWith("archive_", ignoreCase = true) == true ->
+                com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_ARCHIVE
+            song.isDownloaded ->
+                com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_DOWNLOADED
+            song.isRemote ->
+                com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_YOUTUBE_MUSIC
+            else ->
+                com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_LOCAL
+        }
+        val localArtPath = song.albumArtUri
+            ?.takeIf { it.scheme == "file" }
+            ?.path
+        val remoteArtUrl = when {
+            song.albumArtUri != null && song.albumArtUri.scheme != "file" -> song.albumArtUri.toString()
+            else -> (song.source as? TrackSource.Remote)?.thumbnailUrl
+                ?.takeIf { !it.startsWith("file://") }
+        }
+        val extras = android.os.Bundle().apply {
+            putString(PlaybackService.EXTRA_RECAP_TRACK_ID, canonicalTrackId)
+            putString(PlaybackService.EXTRA_RECAP_SOURCE_TYPE, sourceType)
+            putLong(PlaybackService.EXTRA_RECAP_DURATION_MS, song.durationMs)
+            remoteArtUrl?.let { putString(PlaybackService.EXTRA_RECAP_ARTWORK_URL, it) }
+            localArtPath?.let { putString(PlaybackService.EXTRA_RECAP_LOCAL_ARTWORK_PATH, it) }
+        }
+
         val metadata = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
             .setAlbumTitle(song.album)
             .setArtworkUri(song.albumArtUri)
+            .setExtras(extras)
             .build()
 
         val mediaId = if (song.isRemote) (song.remoteVideoId ?: song.id.toString()) else song.id.toString()

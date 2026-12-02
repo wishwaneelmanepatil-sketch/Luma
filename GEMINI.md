@@ -1,0 +1,131 @@
+# GEMINI.md — Luma Architecture & Engineering Guide
+
+> **App Name:** Luma (formerly *Victus Tune Liquid*)
+> **Current Version:** `beta 0.5` (`versionCode = 5`)
+> **Repository:** `wishwaneelmanepatil-sketch/Luma` (`main`)
+> **Namespace / Application ID:** `namespace = "com.victustune.player"`, `applicationId = "com.victustune.liquid"` (debug suffix `.debug`)
+
+---
+
+## 1. Identity & Compatibility Invariants
+
+- **Keep existing internal identifiers intact** so user upgrades preserve Room playlists, offline downloads, settings, and YouTube Music sessions:
+  - `applicationId`: `"com.victustune.liquid"` (`app/build.gradle.kts`)
+  - Room database name: `"victustune_database"` (`VictusTuneDatabase.kt`, currently **`version = 9`**)
+  - DataStore preferences name: `"victustune_settings"` (`PreferencesManager.kt`)
+  - Crypto fallback key in `CryptoManager.kt`: `"VictusTuneStaticSecKeyFallback12"` (do not alter; used for stored cookie decryption)
+- **Icons & Logo:** `#1D222F` background (`res/drawable/ic_launcher_background.xml`), white emblem (`res/drawable-nodpi/ic_launcher_foreground.png`, `res/drawable-nodpi/ic_luma_logo.png`), and `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher*.png`.
+- **Lint note:** `app/build.gradle.kts` disables `"NullSafeMutableLiveData"` inside `android.lint` to avoid an AGP 8.7.2 / Lifecycle Kotlin Analysis API crash during `lintVitalAnalyzeRelease`. Keep keystore paths/secrets out of git (`~/.android/luma-keystore.properties`).
+
+---
+
+## 2. Core Architecture
+
+- **DI & Lifecycle (`VictusTuneApp.kt`):** Manual `AppContainer` singleton holding OkHttp, `InnerTubeClient`, `StreamResolver` (NewPipeExtractor + best-quality Opus/AAC selector), `AuthManager`, `VictusTuneDatabase`, `PreferencesManager`, `DownloadRepository`, `PlaylistDownloadManager`, `LyricsRepository`, `RecapRepository`, `SpatialAudioController`, `EqAudioController`, `LoudnessNormalizer`, and `MusicController`.
+- **Navigation (`ui/screens/MainScreen.kt`):** Custom `SubScreen` sealed hierarchy (`Main`, `Search`, `Equalizer`, `Settings`, `Login`, `Recap`, `AlbumDetail`, `ArtistDetail`, `PlaylistDetail`, `DownloadedPlaylistDetail`, `FavoritesDetail`, `RemoteDetail`) managed with `backStack = remember { mutableStateListOf<SubScreen>() }`, `AnimatedContent`, and prioritized `BackHandler` stack (no `NavHost` used).
+  - Full-screen destinations (`SubScreen.Settings`, `SubScreen.Login`, `SubScreen.Recap`) and `isNowPlayingExpanded` hide `FloatingMacDock` and `MiniPlayer` cleanly.
+- **Database Schema (`VictusTuneDatabase` v9):**
+  - Migrations: `MIGRATION_6_7` (`lyrics_cache`), `MIGRATION_7_8` (`downloaded_playlists`, `downloaded_playlist_tracks`, extended `downloaded_tracks`), `MIGRATION_8_9` (`listening_events`).
+  - Always bump version and write explicit non-destructive `Migration(x, y)` SQL when altering Room tables.
+- **Data Flows (`PlayerViewModel.kt`):** Exposes `StateFlow`s for library media, playback state & isolated `PlaybackProgressState`, Explore feed, Offline `DownloadedPlaylistSummary`, synced lyrics (`LyricsResult`), `SoundStudioSettings`, `SpatialAudioSettings`, `AppearancePreferences`, and `LumaRecapData`.
+
+---
+
+## 3. Key File Paths
+
+### Application, Entry & Navigation
+- `app/src/main/java/com/victustune/player/MainActivity.kt`
+- `app/src/main/java/com/victustune/player/VictusTuneApp.kt` (`AppContainer`)
+- `app/src/main/java/com/victustune/player/ui/screens/MainScreen.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/SettingsScreen.kt`
+- `app/src/main/java/com/victustune/player/ui/viewmodel/PlayerViewModel.kt`
+- `app/src/main/java/com/victustune/player/ui/viewmodel/SearchViewModel.kt`
+- `app/src/main/AndroidManifest.xml` & `app/src/main/res/xml/file_paths.xml` (`FileProvider` `${applicationId}.fileprovider`)
+
+### Liquid Glass & Visual Components
+- `app/src/main/java/com/victustune/player/ui/components/LiquidGlass.kt`
+- `app/src/main/java/com/victustune/player/ui/components/LiquidGlassSurface.kt`
+- `app/src/main/java/com/victustune/player/ui/components/LiquidGlassButtons.kt` (`LiquidGlassButton`, `LiquidGlassIconButton`, `LiquidGlassChip`)
+- `app/src/main/java/com/victustune/player/ui/components/FluidArtworkBackground.kt`
+- `app/src/main/java/com/victustune/player/ui/components/FloatingMacDock.kt`
+- `app/src/main/java/com/victustune/player/ui/components/MiniPlayer.kt`
+- `app/src/main/java/com/victustune/player/ui/components/NowPlayingSlider.kt`
+- `app/src/main/java/com/victustune/player/ui/components/LumaRecapBanner.kt`
+- `app/src/main/java/com/victustune/player/ui/theme/Theme.kt` (`rememberDynamicColors`, `rememberArtworkColorSet`)
+- `app/src/main/java/com/victustune/player/ui/theme/VictusIcons.kt`
+
+### Now Playing, Lyrics & Luma Recap
+- `app/src/main/java/com/victustune/player/ui/screens/nowplaying/NowPlayingSheet.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/nowplaying/LyricsOverlay.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/nowplaying/QueueBottomSheet.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/recap/LumaRecapScreen.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/recap/LumaRecapSlides.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/recap/RecapImageExporter.kt`
+- `app/src/main/java/com/victustune/player/data/lyrics/LyricsEntity.kt` · `LyricsDao.kt` · `LyricsModels.kt` · `LyricsRepository.kt`
+- `app/src/main/java/com/victustune/player/data/local/recap/ListeningEventEntity.kt` · `ListeningEventDao.kt`
+- `app/src/main/java/com/victustune/player/data/recap/ListeningSessionTracker.kt` · `RecapModels.kt` · `RecapCalculator.kt` · `RecapRepository.kt`
+
+### Playback, DSP & Offline Downloads
+- `app/src/main/java/com/victustune/player/playback/PlaybackService.kt`
+- `app/src/main/java/com/victustune/player/playback/MusicController.kt`
+- `app/src/main/java/com/victustune/player/playback/HiResRenderersFactory.kt`
+- `app/src/main/java/com/victustune/player/audio/EqAudioController.kt` · `SpatialAudioController.kt` · `LoudnessNormalizer.kt`
+- `app/src/main/java/com/victustune/player/audio/dsp/EqAudioProcessor.kt` · `SpatialAudioProcessor.kt`
+- `app/src/main/java/com/victustune/player/data/audio/EqPresets.kt` · `SpatialAudioConfig.kt`
+- `app/src/main/java/com/victustune/player/data/local/downloads/DownloadedPlaylistEntities.kt` · `DownloadedPlaylistDao.kt`
+- `app/src/main/java/com/victustune/player/data/download/PlaylistDownloadManager.kt` · `OfflineArtworkCache.kt` · `NetworkMonitor.kt`
+
+---
+
+## 4. Liquid Glass Clarity & Crash-Prevention Rules
+
+We use `io.github.kyant0:backdrop:1.0.6` (`LiquidGlass.kt`) with `dev.chrisbanes.haze:haze:1.1.1` (`PERFORMANCE`) and dark translucent `REDUCE_BLUR` fallbacks (`resolveEffectiveLiquidGlassMode`). Follow these strict rules:
+
+1. **NEVER nest `layerBackdrop` inside `drawBackdrop` (or put a backdrop-consuming overlay inside its own `layerBackdrop` subtree).**
+   - Attach `Modifier.liquidBackdropSource(backdrop, hazeState, effectiveMode)` **only** to the background sibling (`Box` holding tab content, or `FluidArtworkBackground`).
+   - Provide `LocalLiquidBackdrop` / `LocalHazeState` strictly to overlay siblings on top (header pill, `FloatingMacDock`, `MiniPlayer`, `LumaRecapScreen` foreground).
+2. **Keep `useLiveBackdrop = false` inside `LazyColumn` items, dialogs, and captured export cards.**
+   - Inside scrolling lists (`ExploreScreen`, `TracksScreen`, `SettingsScreen` cards), dialogs, or `rememberGraphicsLayer()` capture containers (`RecapShareSummaryCard`), pass `useLiveBackdrop = false` so Compose uses crash-safe translucent dark glass (`Color.Black.copy(alpha = 0.14f..0.26f)`) with specular vertical rim borders without backdrop feedback loops or `toImageBitmap()` shader artifacts.
+3. **Crystal-clear optics (zero milky/whitish haze):**
+   - Never paint broad `Color.White.copy(...)` interior fills or milky white gradients inside `onDrawSurface`.
+   - Use clear `vibrancy()`, light `blur(4–7.dp)` (default `6.dp` scaled by `GlassRefractionIntensity`), curved `lens(...)` refraction, at most a neutral dark depth tint (`Color.Black.copy(alpha = 0.08f–0.14f)`) + thin `0.75.dp` specular vertical rim (`DefaultClearRimColors`).
+4. **Bitmap & render-phase safety:**
+   - Use `Modifier.graphicsLayer { ... }` for 60/120fps entrance springs, parallax, blur, and fade transitions instead of recomposing layout params.
+   - Images inside `GraphicsLayer` capture targets (`RecapShareSummaryCard`) must specify `.allowHardware(false)` in Coil `ImageRequest`.
+
+---
+
+## 5. Audio Engine & 32-Bit Float DSP Chain
+
+`PlaybackService` builds `ExoPlayer` instances using `HiResRenderersFactory`, wiring `DefaultAudioSink` with float output and playback params enabled and ordering processors inside `AudioProcessorChain` strictly as:
+
+```text
+Media3 Decoder
+   │
+   ▼
+[1] SilenceSkippingAudioProcessor   (Media3 built-in; skip-silence toggle)
+   │
+   ▼
+[2] SonicAudioProcessor             (Media3 built-in; speed / pitch control)
+   │
+   ▼
+[3] EqAudioProcessor                (Upgrades to ENCODING_PCM_FLOAT; 10-band biquad EQ + AutoEQ presets
+   │                                 + ReplayGain/InnerTube LoudnessNormalizer gain; supports bit-perfect bypass)
+   ▼
+[4] SpatialAudioProcessor           (Stereo 32-bit float MS widening [150Hz HPF Side] + BS2B binaural crossfeed
+   │                                 + 4-tap early reflections + soft-knee limiter @ ~0.96f; passes multichannel >2ch untouched)
+   ▼
+AudioTrack / Android 13+ Spatializer Hardware Path
+```
+
+- **Equal-Power Crossfade (`PlaybackService.kt`):** Runs a secondary handoff `ManagedPlayer` (`handleAudioFocus = false`) with cos/sin equal-power curves (`cos(θ)` outgoing / `sin(θ)` incoming), atomic session handoff, and flush/start accounting into `ListeningSessionTracker`.
+- **Recap Continuous Logging (`PlaybackService.kt`):** Uses monotonic `SystemClock.elapsedRealtime()` only when `isPlaying == true` (immune to pauses/scrubbing), logging a `ListeningEventEntity` on transition, `STATE_ENDED`, crossfade promotion, or `onDestroy` if `listenedMs >= 30_000L` or (`trackDurationMs > 0 && listenedMs >= trackDurationMs * 0.5f`).
+
+---
+
+## 6. About & Credits
+
+Displayed in `SettingsScreen.kt` (must be preserved across updates):
+- **App:** Luma (`v${BuildConfig.VERSION_NAME}`)
+- **Developer:** Vishwaneel
+- **Beta Testers:** Shubhankar Chadekar, Tridip Santra, Harshal Harirhar, Aryan Waghmare

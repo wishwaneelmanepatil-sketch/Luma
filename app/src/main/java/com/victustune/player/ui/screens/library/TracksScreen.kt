@@ -20,6 +20,7 @@ import com.victustune.player.data.local.datastore.SortOption
 import com.victustune.player.data.model.Song
 import com.victustune.player.ui.components.LiquidGlassButton
 import com.victustune.player.ui.components.LiquidGlassIconButton
+import com.victustune.player.ui.components.LumaRecapEntryBanner
 import com.victustune.player.ui.components.TrackItem
 import com.victustune.player.ui.theme.*
 
@@ -41,6 +42,10 @@ fun TracksScreen(
     downloadStates: Map<String, DownloadStatus> = emptyMap(),
     downloadProgress: Map<String, Float> = emptyMap(),
     onToggleDownload: ((Song) -> Unit)? = null,
+    recapPreviewMinutes: Int = 0,
+    recapTotalEventsCount: Int = 0,
+    recapAccentColor: Color = VividCyan,
+    onOpenRecap: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -148,6 +153,17 @@ fun TracksScreen(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(bottom = 184.dp)
         ) {
+            item(key = "library_luma_recap_banner", contentType = "recap_banner") {
+                LumaRecapEntryBanner(
+                    previewMinutes = recapPreviewMinutes,
+                    totalEventsCount = recapTotalEventsCount,
+                    accentColor = recapAccentColor,
+                    onClick = onOpenRecap,
+                    compact = true,
+                    useLiveBackdrop = false,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+            }
             items(
                 items = songs,
                 key = { it.id },
