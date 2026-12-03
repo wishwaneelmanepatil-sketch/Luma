@@ -12,7 +12,8 @@ data class TrackedTrackMeta(
     val artworkUrl: String? = null,
     val localArtworkPath: String? = null,
     val sourceType: String = ListeningEventEntity.SOURCE_LOCAL,
-    val trackDurationMs: Long = 0L
+    val trackDurationMs: Long = 0L,
+    val releaseYear: Int? = null
 )
 
 /**
@@ -72,6 +73,15 @@ class ListeningSessionTracker {
         }
     }
 
+    fun updateReleaseYear(trackId: String, releaseYear: Int?, overwriteExisting: Boolean = false) {
+        val validYear = ReleaseYearParser.normalizeYear(releaseYear) ?: return
+        val meta = currentMeta ?: return
+        if (meta.trackId != trackId) return
+        if (meta.releaseYear == null || overwriteExisting) {
+            currentMeta = meta.copy(releaseYear = validYear)
+        }
+    }
+
     fun currentAccumulatedMs(elapsedRealtimeMs: Long): Long {
         val ongoing = activeSegmentStartElapsedMs?.let { (elapsedRealtimeMs - it).coerceAtLeast(0L) } ?: 0L
         return accumulatedPlayingMs + ongoing
@@ -110,7 +120,8 @@ class ListeningSessionTracker {
             listenedMs = totalListened,
             completedAt = wallClockEpochMs,
             hourOfDay = zoned.hour.coerceIn(0, 23),
-            dayOfWeek = zoned.dayOfWeek.value.coerceIn(1, 7)
+            dayOfWeek = zoned.dayOfWeek.value.coerceIn(1, 7),
+            releaseYear = ReleaseYearParser.normalizeYear(meta.releaseYear)
         )
     }
 

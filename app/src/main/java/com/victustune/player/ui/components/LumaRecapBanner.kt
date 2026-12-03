@@ -51,6 +51,7 @@ fun LumaRecapEntryBanner(
     totalEventsCount: Int,
     accentColor: Color,
     onClick: () -> Unit,
+    listeningAge: Int? = null,
     useLiveBackdrop: Boolean = false,
     compact: Boolean = false,
     modifier: Modifier = Modifier
@@ -84,7 +85,7 @@ fun LumaRecapEntryBanner(
         totalEventsCount in 1..2 ->
             "$totalEventsCount of 3 tracks logged • Tap to preview"
         else ->
-            "Your 6-slide interactive sound story • Preview Demo"
+            "Your 7-slide interactive sound story • Preview Demo"
     }
 
     val containerModifier = if (useLiveBackdrop) {
@@ -183,6 +184,23 @@ fun LumaRecapEntryBanner(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.6.sp
                     )
+                }
+                if (listeningAge != null && listeningAge > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.28f))
+                            .border(0.6.dp, VividCyan.copy(alpha = 0.52f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Listening Age · $listeningAge",
+                            color = VividCyan,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(2.dp))

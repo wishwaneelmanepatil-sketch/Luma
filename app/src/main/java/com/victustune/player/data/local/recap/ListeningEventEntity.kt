@@ -29,7 +29,8 @@ data class ListeningEventEntity(
     val listenedMs: Long,
     val completedAt: Long,
     val hourOfDay: Int, // 0..23
-    val dayOfWeek: Int  // 1..7 (ISO DayOfWeek)
+    val dayOfWeek: Int, // 1..7 (ISO DayOfWeek)
+    val releaseYear: Int? = null
 ) {
     companion object {
         const val SOURCE_YOUTUBE_MUSIC = "YOUTUBE_MUSIC"

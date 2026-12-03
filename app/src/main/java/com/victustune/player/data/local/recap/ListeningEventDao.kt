@@ -23,6 +23,20 @@ interface ListeningEventDao {
     @Query("SELECT COUNT(*) FROM listening_events WHERE completedAt >= :sinceEpochMs")
     fun observeEventCountSince(sinceEpochMs: Long): Flow<Int>
 
+    @Query(
+        """
+        SELECT trackId FROM listening_events
+        WHERE releaseYear IS NULL AND sourceType = :sourceType
+        GROUP BY trackId
+        ORDER BY SUM(listenedMs) DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getTopTrackIdsMissingReleaseYear(sourceType: String, limit: Int): List<String>
+
+    @Query("UPDATE listening_events SET releaseYear = :releaseYear WHERE trackId = :trackId AND releaseYear IS NULL")
+    suspend fun backfillReleaseYearForTrack(trackId: String, releaseYear: Int)
+
     @Query("DELETE FROM listening_events")
     suspend fun clearAllEvents()
 }

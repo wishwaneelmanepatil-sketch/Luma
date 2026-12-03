@@ -44,6 +44,7 @@ fun TracksScreen(
     onToggleDownload: ((Song) -> Unit)? = null,
     recapPreviewMinutes: Int = 0,
     recapTotalEventsCount: Int = 0,
+    recapListeningAge: Int? = null,
     recapAccentColor: Color = VividCyan,
     onOpenRecap: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
@@ -159,6 +160,7 @@ fun TracksScreen(
                     totalEventsCount = recapTotalEventsCount,
                     accentColor = recapAccentColor,
                     onClick = onOpenRecap,
+                    listeningAge = recapListeningAge,
                     compact = true,
                     useLiveBackdrop = false,
                     modifier = Modifier.padding(bottom = 10.dp)

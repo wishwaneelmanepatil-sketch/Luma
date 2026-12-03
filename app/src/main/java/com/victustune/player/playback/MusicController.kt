@@ -597,21 +597,26 @@ class MusicController(
             else -> (song.source as? TrackSource.Remote)?.thumbnailUrl
                 ?.takeIf { !it.startsWith("file://") }
         }
+        val validReleaseYear = com.victustune.player.data.recap.ReleaseYearParser.normalizeYear(song.year)
         val extras = android.os.Bundle().apply {
             putString(PlaybackService.EXTRA_RECAP_TRACK_ID, canonicalTrackId)
             putString(PlaybackService.EXTRA_RECAP_SOURCE_TYPE, sourceType)
             putLong(PlaybackService.EXTRA_RECAP_DURATION_MS, song.durationMs)
             remoteArtUrl?.let { putString(PlaybackService.EXTRA_RECAP_ARTWORK_URL, it) }
             localArtPath?.let { putString(PlaybackService.EXTRA_RECAP_LOCAL_ARTWORK_PATH, it) }
+            validReleaseYear?.let { putInt(PlaybackService.EXTRA_RECAP_RELEASE_YEAR, it) }
         }
 
-        val metadata = MediaMetadata.Builder()
+        val metadataBuilder = MediaMetadata.Builder()
             .setTitle(song.title)
             .setArtist(song.artist)
             .setAlbumTitle(song.album)
             .setArtworkUri(song.albumArtUri)
             .setExtras(extras)
-            .build()
+        if (validReleaseYear != null) {
+            metadataBuilder.setReleaseYear(validReleaseYear)
+        }
+        val metadata = metadataBuilder.build()
 
         val mediaId = if (song.isRemote) (song.remoteVideoId ?: song.id.toString()) else song.id.toString()
         val uri = if (song.isRemote) {

@@ -4,6 +4,8 @@ import com.victustune.player.data.local.recap.ListeningEventEntity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
 /**
@@ -145,9 +147,16 @@ object RecapCalculator {
             artistDiversity = artistDiversity
         )
 
+        val currentYear = Instant.ofEpochMilli(nowMs).atZone(zoneId).year
+        val listeningAge = computeListeningAge(
+            events = filtered,
+            currentYear = currentYear
+        )
+
         val slideArtworkModels = buildSlideArtworkModels(
             topSongs = topSongs,
-            topArtist = topArtist
+            topArtist = topArtist,
+            listeningAge = listeningAge
         )
 
         return LumaRecapData(
@@ -167,6 +176,7 @@ object RecapCalculator {
             peakHourIndex = peakHourIndex,
             peakHourLabel = peakHourLabel,
             persona = persona,
+            listeningAge = listeningAge,
             slideArtworkModels = slideArtworkModels
         )
     }
@@ -253,22 +263,254 @@ object RecapCalculator {
         }
     }
 
+    private data class DatedTrackContribution(
+        val trackId: String,
+        val title: String,
+        val artist: String,
+        val releaseYear: Int,
+        val totalListenedMs: Long,
+        val weight: Double,
+        val artworkUrl: String?,
+        val localArtworkPath: String?
+    ) {
+        fun toHighlight() = TrackYearHighlight(
+            trackId = trackId,
+            title = title,
+            artist = artist,
+            releaseYear = releaseYear,
+            artworkUrl = artworkUrl,
+            localArtworkPath = localArtworkPath
+        )
+    }
+
+    /**
+     * Estimates the listener's "Listening Age" using the reminiscence-bump model:
+     * people anchor most strongly to music released around age 16–21 (~18 midpoint).
+     */
+    fun computeListeningAge(
+        events: List<ListeningEventEntity>,
+        currentYear: Int = ReleaseYearParser.currentYear()
+    ): ListeningAgeResult {
+        val datedEvents = events.filter {
+            ReleaseYearParser.normalizeYear(it.releaseYear, currentYear) != null
+        }
+        if (datedEvents.isEmpty()) {
+            return ListeningAgeResult(
+                isEligible = false,
+                qualifiedTracksCount = 0,
+                requiredTracksCount = ListeningAgeResult.MIN_DATED_TRACKS
+            )
+        }
+
+        val contributions = datedEvents
+            .groupBy { it.trackId }
+            .mapNotNull { (trackId, items) ->
+                val newest = items.maxByOrNull { it.completedAt } ?: items.first()
+                val year = items
+                    .mapNotNull { ReleaseYearParser.normalizeYear(it.releaseYear, currentYear) }
+                    .groupingBy { it }
+                    .eachCount()
+                    .maxByOrNull { it.value }
+                    ?.key ?: return@mapNotNull null
+                val listenedMs = items.sumOf { it.listenedMs.coerceAtLeast(0L) }
+                val weight = ln(1.0 + listenedMs.toDouble() / 30_000.0) * 0.65 + 0.35
+                val bestLocalArt = items.firstNotNullOfOrNull { it.localArtworkPath?.takeIf { p -> p.isNotBlank() } }
+                val bestRemoteArt = items.firstNotNullOfOrNull { it.artworkUrl?.takeIf { u -> u.isNotBlank() } }
+                DatedTrackContribution(
+                    trackId = trackId,
+                    title = newest.title,
+                    artist = newest.artist,
+                    releaseYear = year,
+                    totalListenedMs = listenedMs,
+                    weight = weight,
+                    artworkUrl = bestRemoteArt,
+                    localArtworkPath = bestLocalArt
+                )
+            }
+
+        if (contributions.size < ListeningAgeResult.MIN_DATED_TRACKS) {
+            return ListeningAgeResult(
+                isEligible = false,
+                qualifiedTracksCount = contributions.size,
+                requiredTracksCount = ListeningAgeResult.MIN_DATED_TRACKS
+            )
+        }
+
+        val maxWindowStart = (currentYear - 4).coerceAtLeast(ReleaseYearParser.MIN_VALID_YEAR)
+        val minTrackYear = contributions.minOf { it.releaseYear }
+        val minWindowStart = (minTrackYear - 4)
+            .coerceAtLeast(ReleaseYearParser.MIN_VALID_YEAR)
+            .coerceAtMost(maxWindowStart)
+
+        var bestStart = maxWindowStart
+        var bestWeight = -1.0
+        var bestCount = -1
+        var bestListenedMs = -1L
+        var bestCenterDist = Double.MAX_VALUE
+        var bestWindowTracks: List<DatedTrackContribution> = emptyList()
+
+        for (startYear in minWindowStart..maxWindowStart) {
+            val endYear = startYear + 4
+            val inWindow = contributions.filter { it.releaseYear in startYear..endYear }
+            if (inWindow.isEmpty()) continue
+            val wSum = inWindow.sumOf { it.weight }
+            val wAvg = inWindow.sumOf { it.releaseYear * it.weight } / wSum
+            val lSum = inWindow.sumOf { it.totalListenedMs }
+            val centerDist = abs((startYear + 2.0) - wAvg)
+
+            val isBetter = when {
+                abs(wSum - bestWeight) > 1e-9 -> wSum > bestWeight
+                inWindow.size != bestCount -> inWindow.size > bestCount
+                lSum != bestListenedMs -> lSum > bestListenedMs
+                abs(centerDist - bestCenterDist) > 1e-6 -> centerDist < bestCenterDist
+                else -> startYear > bestStart
+            }
+            if (isBetter) {
+                bestStart = startYear
+                bestWeight = wSum
+                bestCount = inWindow.size
+                bestListenedMs = lSum
+                bestCenterDist = centerDist
+                bestWindowTracks = inWindow
+            }
+        }
+
+        val peakWindowAvgYear = if (bestWindowTracks.isNotEmpty() && bestWeight > 0.0) {
+            bestWindowTracks.sumOf { it.releaseYear * it.weight } / bestWeight
+        } else {
+            contributions.sumOf { it.releaseYear * it.weight } / contributions.sumOf { it.weight }
+        }
+
+        // Overall weighted median year
+        val sortedByYear = contributions.sortedBy { it.releaseYear }
+        val totalWeight = sortedByYear.sumOf { it.weight }.coerceAtLeast(1e-9)
+        val halfWeight = totalWeight * 0.5
+        var cumulative = 0.0
+        var weightedMedianYear = sortedByYear.first().releaseYear.toDouble()
+        for (i in sortedByYear.indices) {
+            val prevCum = cumulative
+            cumulative += sortedByYear[i].weight
+            if (cumulative >= halfWeight) {
+                weightedMedianYear = if (i > 0 && abs(prevCum - halfWeight) < 1e-9) {
+                    (sortedByYear[i - 1].releaseYear + sortedByYear[i].releaseYear) / 2.0
+                } else {
+                    sortedByYear[i].releaseYear.toDouble()
+                }
+                break
+            }
+        }
+
+        val blendedAnchor = peakWindowAvgYear * 0.70 + weightedMedianYear * 0.30
+        val anchorYear = blendedAnchor.roundToInt().coerceIn(ReleaseYearParser.MIN_VALID_YEAR, currentYear)
+        val listeningAge = ((currentYear - blendedAnchor) + 18.0).roundToInt().coerceIn(15, 85)
+
+        val peakEnd = (bestStart + 4).coerceAtMost(currentYear)
+        val peakFiveYearSpan = "$bestStart – $peakEnd"
+        val dominantEraLabel = formatEraLabel(anchorYear, currentYear)
+        val (archetypeTitle, playfulTagline) = deriveAgeArchetype(listeningAge)
+
+        // Decade distribution summing to 1.0f
+        val decadeGroups = contributions.groupBy { (it.releaseYear / 10) * 10 }.toSortedMap()
+        val rawFractions = decadeGroups.map { (decadeStart, items) ->
+            val w = items.sumOf { it.weight }
+            Triple(decadeStart, (w / totalWeight).toFloat(), items.size)
+        }.toMutableList()
+
+        if (rawFractions.isNotEmpty()) {
+            val sumSoFar = rawFractions.sumOf { it.second.toDouble() }.toFloat()
+            val maxIdx = rawFractions.indices.maxByOrNull { rawFractions[it].second } ?: 0
+            val adjusted = (rawFractions[maxIdx].second + (1.0f - sumSoFar)).coerceIn(0f, 1f)
+            rawFractions[maxIdx] = rawFractions[maxIdx].copy(second = adjusted)
+        }
+
+        val decadeDistribution = rawFractions.map { (decadeStart, fraction, trackCount) ->
+            val shortTwo = (decadeStart % 100).toString().padStart(2, '0')
+            DecadeStat(
+                decadeStart = decadeStart,
+                label = "${decadeStart}s",
+                shortLabel = "${shortTwo}s",
+                fraction = fraction,
+                trackCount = trackCount
+            )
+        }
+
+        val oldestTrack = contributions.minWithOrNull(
+            compareBy<DatedTrackContribution> { it.releaseYear }
+                .thenByDescending { it.totalListenedMs }
+        )?.toHighlight()
+
+        val newestTrack = contributions.maxWithOrNull(
+            compareBy<DatedTrackContribution> { it.releaseYear }
+                .thenBy { it.totalListenedMs }
+        )?.toHighlight()
+
+        val dominantEraTopTrack = bestWindowTracks.maxWithOrNull(
+            compareBy<DatedTrackContribution> { it.totalListenedMs }
+                .thenBy { it.weight }
+        )?.toHighlight()
+
+        return ListeningAgeResult(
+            isEligible = true,
+            qualifiedTracksCount = contributions.size,
+            requiredTracksCount = ListeningAgeResult.MIN_DATED_TRACKS,
+            listeningAge = listeningAge,
+            anchorYear = anchorYear,
+            dominantEraLabel = dominantEraLabel,
+            peakFiveYearSpan = peakFiveYearSpan,
+            archetypeTitle = archetypeTitle,
+            playfulTagline = playfulTagline,
+            decadeDistribution = decadeDistribution,
+            oldestTrack = oldestTrack,
+            newestTrack = newestTrack,
+            dominantEraTopTrack = dominantEraTopTrack
+        )
+    }
+
+    fun formatEraLabel(anchorYear: Int, currentYear: Int = ReleaseYearParser.currentYear()): String {
+        if (anchorYear >= 2020) {
+            return "2020s Now"
+        }
+        val decade = (anchorYear / 10) * 10
+        val decadeSuffix = if (decade >= 2000) "${decade}s" else "${decade % 100}s"
+        val subPeriod = when (anchorYear % 10) {
+            in 0..3 -> "Early"
+            in 4..6 -> "Mid"
+            else -> "Late"
+        }
+        return "$subPeriod $decadeSuffix"
+    }
+
+    fun deriveAgeArchetype(listeningAge: Int): Pair<String, String> {
+        return when (listeningAge) {
+            in 15..20 -> "Fresh Off the Charts" to "You live on the bleeding edge of new releases."
+            in 21..26 -> "New-Wave Native" to "Your queue thrives on modern anthems and recent drops."
+            in 27..34 -> "2010s Golden Era" to "You've got an ear locked onto the streaming-era classics."
+            in 35..44 -> "Y2K & 2000s Soul" to "Peak nostalgia — your playlists peak where MP3 players ruled."
+            in 45..56 -> "90s Cassette Royalty" to "Raised on timeless hooks, raw drums, and iconic albums."
+            in 57..68 -> "80s & Vintage Vinyl" to "An old soul spinning legendary analog-era soundtracks."
+            else -> "Timeless Archivist" to "Deep-cut historian — your taste spans music's foundational eras."
+        }
+    }
+
     private fun buildSlideArtworkModels(
         topSongs: List<RecapTrackStat>,
-        topArtist: RecapArtistStat?
+        topArtist: RecapArtistStat?,
+        listeningAge: ListeningAgeResult
     ): List<Any?> {
         val primarySongArt = topSongs.getOrNull(0)?.artworkModel
         val secondarySongArt = topSongs.getOrNull(1)?.artworkModel ?: primarySongArt
         val tertiarySongArt = topSongs.getOrNull(2)?.artworkModel ?: secondarySongArt ?: primarySongArt
         val topArtistArt = topArtist?.artworkModel ?: primarySongArt
+        val eraArt = listeningAge.dominantEraTopTrack?.artworkModel ?: primarySongArt ?: topArtistArt
 
         return listOf(
-            primarySongArt ?: topArtistArt, // Slide 0: Intro
+            primarySongArt ?: topArtistArt,   // Slide 0: Intro
             secondarySongArt ?: topArtistArt, // Slide 1: Total Time & Streak
-            primarySongArt ?: topArtistArt, // Slide 2: #1 Anthem
-            tertiarySongArt ?: primarySongArt, // Slide 3: Top 5 Leaderboard
-            topArtistArt ?: primarySongArt, // Slide 4: Top Artist & Rhythm
-            primarySongArt ?: topArtistArt  // Slide 5: Shareable Summary Card
+            primarySongArt ?: topArtistArt,   // Slide 2: #1 Anthem
+            tertiarySongArt ?: primarySongArt,// Slide 3: Top 5 Leaderboard
+            topArtistArt ?: primarySongArt,   // Slide 4: Top Artist & Rhythm
+            eraArt,                           // Slide 5: Listening Age
+            primarySongArt ?: topArtistArt    // Slide 6: Shareable Summary Card
         )
     }
 

@@ -150,13 +150,31 @@ class AppContainer(application: Application) {
     }
 
     val recapRepository: RecapRepository by lazy {
-        RecapRepository(listeningEventDao = database.listeningEventDao())
+        RecapRepository(
+            listeningEventDao = database.listeningEventDao(),
+            innerTubeClient = innerTubeClient,
+            networkMonitor = networkMonitor
+        )
     }
 
     fun persistListeningEvent(event: com.victustune.player.data.local.recap.ListeningEventEntity) {
         appScope.launch(Dispatchers.IO) {
             try {
                 var resolved = event
+                if (resolved.releaseYear == null) {
+                    val cachedRemoteYear = if (!resolved.trackId.startsWith("local_") && !resolved.trackId.startsWith("archive_")) {
+                        innerTubeClient.getCachedReleaseYear(resolved.trackId)
+                    } else null
+                    val localSongYear = if (resolved.trackId.startsWith("local_")) {
+                        val songId = resolved.trackId.removePrefix("local_").toLongOrNull()
+                        val rawYear = songId?.let { id -> audioRepository.songsFlow.value.find { it.id == id }?.year }
+                        com.victustune.player.data.recap.ReleaseYearParser.normalizeYear(rawYear)
+                    } else null
+                    val fallbackYear = cachedRemoteYear ?: localSongYear
+                    if (fallbackYear != null) {
+                        resolved = resolved.copy(releaseYear = fallbackYear)
+                    }
+                }
                 if (resolved.localArtworkPath == null || resolved.sourceType == com.victustune.player.data.local.recap.ListeningEventEntity.SOURCE_YOUTUBE_MUSIC) {
                     val downloaded = database.downloadedTrackDao().getTrackSync(resolved.trackId)
                     if (downloaded != null) {

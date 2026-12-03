@@ -921,6 +921,9 @@ class PlayerViewModel(
                 _recapTimeframe.value = RecapTimeframe.ALL_TIME
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            recapRepository.backfillMissingReleaseYears(maxTracks = 15)
+        }
     }
 
     fun clearRecapHistory() {

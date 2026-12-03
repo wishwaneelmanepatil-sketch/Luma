@@ -58,7 +58,8 @@ data class Song(
             durationMs: Long = 0L,
             thumbnailUrl: String? = null,
             channelId: String? = null,
-            isDownloaded: Boolean = false
+            isDownloaded: Boolean = false,
+            year: Int = 0
         ): Song {
             val highResThumbnail = ThumbnailUtils.upgrade(thumbnailUrl) ?: thumbnailUrl
             val stableId = (videoId.hashCode().toLong() and 0x7FFFFFFFFFFFFFFFL)
@@ -70,6 +71,7 @@ data class Song(
                 durationMs = durationMs,
                 contentUri = Uri.parse("stream://$videoId"),
                 albumArtUri = highResThumbnail?.let { Uri.parse(it) },
+                year = year,
                 isDownloaded = isDownloaded,
                 source = TrackSource.Remote(
                     videoId = videoId,

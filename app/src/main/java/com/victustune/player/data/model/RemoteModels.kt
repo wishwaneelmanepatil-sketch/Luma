@@ -20,7 +20,8 @@ data class RemoteTrack(
     val durationMs: Long = 0L,
     val durationText: String? = null,
     val thumbnailUrl: String? = null,
-    val channelId: String? = null
+    val channelId: String? = null,
+    val releaseYear: Int? = null
 ) {
     fun toSong(): Song = Song.fromRemote(
         videoId = videoId,
@@ -29,7 +30,8 @@ data class RemoteTrack(
         album = album ?: "YouTube Music",
         durationMs = durationMs,
         thumbnailUrl = thumbnailUrl,
-        channelId = channelId
+        channelId = channelId,
+        year = releaseYear ?: 0
     )
 }
 

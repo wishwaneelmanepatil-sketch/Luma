@@ -64,7 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private const val SLIDE_COUNT = 6
+private const val SLIDE_COUNT = 7
 private const val SLIDE_DURATION_MS = 6500f
 
 @Composable
@@ -89,6 +89,7 @@ fun LumaRecapScreen(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { SLIDE_COUNT })
 
     var isHoldPaused by remember { mutableStateOf(false) }
+    var isInspectPaused by remember { mutableStateOf(false) }
     var isTimeframeMenuOpen by remember { mutableStateOf(false) }
     var isExportingShare by remember { mutableStateOf(false) }
     var isExportingSave by remember { mutableStateOf(false) }
@@ -139,10 +140,12 @@ fun LumaRecapScreen(
 
     LaunchedEffect(pagerState.currentPage, hasPlayableRecap, recap.timeframe, isDemoMode) {
         activeProgress = 0f
+        isInspectPaused = false
     }
 
     val shouldTickStory = hasPlayableRecap &&
         !isHoldPaused &&
+        !isInspectPaused &&
         !isTimeframeMenuOpen &&
         !isExportingShare &&
         !isExportingSave &&
@@ -346,7 +349,14 @@ fun LumaRecapScreen(
                                     offsetFraction = pageOffset,
                                     accentColor = slideAccent
                                 )
-                                else -> Slide6SummaryView(
+                                5 -> Slide6ListeningAgeView(
+                                    recap = recap,
+                                    isCurrentSlide = isCurrent,
+                                    offsetFraction = pageOffset,
+                                    accentColor = slideAccent,
+                                    onInspectingChange = { inspecting -> isInspectPaused = inspecting }
+                                )
+                                else -> Slide7SummaryView(
                                     recap = recap,
                                     colorSet = slideColorSet,
                                     isCurrentSlide = isCurrent,
@@ -420,7 +430,7 @@ private fun RecapTopOverlayBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 6 thin story progress bars
+        // 7 thin story progress bars
         if (showProgressBars) {
             Canvas(
                 modifier = Modifier

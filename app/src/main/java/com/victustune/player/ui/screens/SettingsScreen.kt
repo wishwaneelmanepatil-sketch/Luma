@@ -127,6 +127,7 @@ fun SettingsScreen(
     onExportDownloads: () -> Unit,
     recapPreviewMinutes: Int = 0,
     recapTotalEventsCount: Int = 0,
+    recapListeningAge: Int? = null,
     onOpenRecap: () -> Unit = {},
     onClearRecapHistory: () -> Unit = {},
     onBack: () -> Unit,
@@ -202,6 +203,7 @@ fun SettingsScreen(
                             totalEventsCount = recapTotalEventsCount,
                             accentColor = accentColor,
                             onClick = onOpenRecap,
+                            listeningAge = recapListeningAge,
                             compact = true,
                             useLiveBackdrop = false
                         )

@@ -1,6 +1,7 @@
 package com.victustune.player.ui.screens.recap
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -12,10 +13,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,8 +47,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +62,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.kyant.shapes.Capsule
 import com.victustune.player.R
+import com.victustune.player.data.recap.DecadeStat
+import com.victustune.player.data.recap.ListeningAgeResult
 import com.victustune.player.data.recap.LumaRecapData
 import com.victustune.player.data.recap.RecapTrackStat
 import com.victustune.player.ui.components.DefaultClearRimColors
@@ -60,6 +71,7 @@ import com.victustune.player.ui.components.FluidArtworkBackground
 import com.victustune.player.ui.components.LiquidGlassButton
 import com.victustune.player.ui.components.LiquidGlassIconButton
 import com.victustune.player.ui.components.LiquidGlassSurface
+import com.victustune.player.ui.components.LocalHapticsEnabled
 import com.victustune.player.ui.theme.ArtworkColorSet
 import com.victustune.player.ui.theme.ElectricPurple
 import com.victustune.player.ui.theme.TextSecondary
@@ -1150,10 +1162,627 @@ fun Slide5TopArtistRhythmView(
 }
 
 // =========================================================================
-// SLIDE 6 — SHAREABLE 9:16 SUMMARY CARD + SHARE / SAVE BUTTONS
+// SLIDE 6 — YOUR LISTENING AGE (GUESS & REVEAL + DECADE TIME-MACHINE)
+// =========================================================================
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Slide6ListeningAgeView(
+    recap: LumaRecapData,
+    isCurrentSlide: Boolean,
+    offsetFraction: Float,
+    accentColor: Color,
+    onInspectingChange: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val ageResult = recap.listeningAge
+    val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = LocalHapticsEnabled.current
+
+    val headerAnim by rememberStaggeredProgress(isCurrentSlide, delayMs = 30L)
+    val heroAnim by rememberStaggeredProgress(isCurrentSlide, delayMs = 90L)
+
+    var isRevealed by remember(isCurrentSlide, recap.timeframe, ageResult.listeningAge) {
+        mutableStateOf(false)
+    }
+    var guessedDecade by remember(isCurrentSlide, recap.timeframe) {
+        mutableStateOf<String?>(null)
+    }
+    var selectedDecadeStart by remember(isCurrentSlide, recap.timeframe) {
+        mutableStateOf<Int?>(null)
+    }
+
+    LaunchedEffect(isCurrentSlide, ageResult.isEligible) {
+        if (isCurrentSlide && ageResult.isEligible) {
+            isRevealed = false
+            delay(850L)
+            isRevealed = true
+        } else {
+            isRevealed = false
+            selectedDecadeStart = null
+            onInspectingChange(false)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onInspectingChange(false) }
+    }
+
+    val animatedAge by animateIntAsState(
+        targetValue = if (isRevealed) ageResult.listeningAge else 15,
+        animationSpec = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+        label = "listeningAgeOdometer"
+    )
+    val archetypeAnim by rememberStaggeredProgress(isCurrentSlide && isRevealed, delayMs = 200L)
+    val timeMachineAnim by rememberStaggeredProgress(isCurrentSlide && isRevealed, delayMs = 300L)
+    val barFillAnim by rememberStaggeredProgress(
+        isCurrentSlide && isRevealed,
+        delayMs = 380L,
+        stiffness = Spring.StiffnessVeryLow,
+        dampingRatio = Spring.DampingRatioNoBouncy
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        // Header label + subtle timeframe badge
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp)
+                .graphicsLayer {
+                    alpha = headerAnim
+                    translationY = (1f - headerAnim) * 24f
+                    translationX = -offsetFraction * 36f
+                },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "YOUR LISTENING AGE",
+                color = accentColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.6.sp
+            )
+            Box(
+                modifier = Modifier
+                    .clip(Capsule())
+                    .background(Color.Black.copy(alpha = 0.22f))
+                    .border(0.65.dp, Color.White.copy(alpha = 0.28f), Capsule())
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = recap.timeframe.shortLabel.uppercase(),
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (!ageResult.isEligible) {
+            // Friendly ineligible card when fewer than 3 distinct tracks have release years
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(26.dp),
+                blurRadius = 6.dp,
+                refractionHeight = 16.dp,
+                refractionAmount = 28.dp,
+                surfaceLiftAlpha = 0.12f,
+                tintColor = accentColor,
+                tintAlpha = 0.06f,
+                borderWidth = 0.85.dp,
+                rimColors = clearRimForAccent(accentColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = heroAnim
+                        translationY = (1f - heroAnim) * 40f
+                        translationX = -offsetFraction * 65f
+                    }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = 0.24f))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.36f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VictusIcons.AutoAwesome,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "Play a few more songs to unlock your Listening Age",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 28.sp,
+                            shadow = heroShadow()
+                        ),
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "${ageResult.qualifiedTracksCount} of ${ageResult.requiredTracksCount} dated tracks logged in ${recap.timeframe.label}. Listening Age blends the release years of your favorite tracks.",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        ),
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    val ratio = (ageResult.qualifiedTracksCount.toFloat() /
+                        ageResult.requiredTracksCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(Capsule())
+                            .background(Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(ratio.coerceAtLeast(0.08f))
+                                .clip(Capsule())
+                                .background(Brush.horizontalGradient(listOf(accentColor, VividCyan)))
+                        )
+                    }
+                }
+            }
+        } else {
+            // Hero Reveal Card (crystal-clear Liquid Glass)
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(28.dp),
+                blurRadius = 6.dp,
+                refractionHeight = 16.dp,
+                refractionAmount = 30.dp,
+                surfaceLiftAlpha = 0.12f,
+                tintColor = accentColor,
+                tintAlpha = 0.06f,
+                borderWidth = 0.85.dp,
+                rimColors = clearRimForAccent(accentColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = heroAnim
+                        translationY = (1f - heroAnim) * 42f
+                        translationX = -offsetFraction * 75f
+                        scaleX = 0.94f + 0.06f * heroAnim
+                        scaleY = 0.94f + 0.06f * heroAnim
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (!isRevealed) {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            isRevealed = true
+                        }
+                    }
+            ) {
+                AnimatedContent(
+                    targetState = isRevealed,
+                    transitionSpec = {
+                        (fadeIn(tween(280)) + scaleIn(initialScale = 0.94f, animationSpec = tween(280)))
+                            .togetherWith(fadeOut(tween(180)))
+                    },
+                    label = "listeningAgeGuessReveal",
+                    modifier = Modifier.fillMaxWidth()
+                ) { revealed ->
+                    if (!revealed) {
+                        // Brief interactive Guess & Reveal prompt before auto-reveal
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "??",
+                                style = TextStyle(
+                                    fontSize = 68.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = (-2).sp,
+                                    fontFeatureSettings = "tnum",
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    shadow = heroShadow()
+                                )
+                            )
+                            Text(
+                                text = "GUESS YOUR PEAK DECADE",
+                                color = accentColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.6.sp
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf("80s", "90s", "00s", "10s", "20s").forEach { chip ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(Capsule())
+                                            .background(Color.Black.copy(alpha = 0.24f))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.34f), Capsule())
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                if (hapticsEnabled) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                guessedDecade = chip
+                                                isRevealed = true
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = chip,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "TAP A DECADE OR WAIT TO REVEAL",
+                                color = Color.White.copy(alpha = 0.56f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            guessedDecade?.let { guess ->
+                                val dominantShort = "${(ageResult.anchorYear / 10 * 10 % 100).toString().padStart(2, '0')}s"
+                                val matched = guess == dominantShort
+                                Text(
+                                    text = if (matched) "GUESSED $guess • SPOT ON!" else "GUESSED $guess • ACTUALLY ${ageResult.dominantEraLabel.uppercase()}",
+                                    color = if (matched) VividCyan else accentColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 1.sp
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
+
+                            Text(
+                                text = "$animatedAge",
+                                style = TextStyle(
+                                    fontSize = 72.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = (-2.5).sp,
+                                    fontFeatureSettings = "tnum",
+                                    color = Color.White,
+                                    shadow = heroShadow()
+                                ),
+                                maxLines = 1
+                            )
+
+                            Text(
+                                text = "YEARS OLD",
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.2.sp
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Dominant Era + Peak 5-Year Span pill
+                            Box(
+                                modifier = Modifier
+                                    .clip(Capsule())
+                                    .background(Color.Black.copy(alpha = 0.24f))
+                                    .border(0.75.dp, accentColor.copy(alpha = 0.62f), Capsule())
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = "${ageResult.dominantEraLabel.uppercase()} · PEAK ${ageResult.peakFiveYearSpan}",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Staggered spring fade + slide-up for archetypeTitle & playfulTagline
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = archetypeAnim
+                                    translationY = (1f - archetypeAnim) * 26f
+                                }
+                            ) {
+                                Text(
+                                    text = ageResult.archetypeTitle,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        shadow = heroShadow()
+                                    ),
+                                    color = accentColor,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = ageResult.playfulTagline,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        textAlign = TextAlign.Center,
+                                        lineHeight = 18.sp
+                                    ),
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Decade Time-Machine Strip (crystal-clear glass card)
+            val decadeColors = remember(accentColor) {
+                listOf(
+                    Color(0xFFFFB74D),
+                    ElectricPurple,
+                    accentColor,
+                    VividCyan,
+                    Color(0xFF64FFDA),
+                    Color(0xFFFF80AB)
+                )
+            }
+            val selectedStat = ageResult.decadeDistribution.find { it.decadeStart == selectedDecadeStart }
+
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                blurRadius = 6.dp,
+                refractionHeight = 14.dp,
+                refractionAmount = 24.dp,
+                surfaceLiftAlpha = 0.12f,
+                borderWidth = 0.8.dp,
+                rimColors = DefaultClearRimColors,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = timeMachineAnim
+                        translationY = (1f - timeMachineAnim) * 34f
+                        translationX = -offsetFraction * 55f
+                    }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "DECADE TIME-MACHINE",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = if (selectedStat != null) {
+                                "${selectedStat.label} · ${selectedStat.percentage}% (${selectedStat.trackCount} ${if (selectedStat.trackCount == 1) "track" else "tracks"})"
+                            } else {
+                                "TAP TO INSPECT"
+                            },
+                            color = if (selectedStat != null) accentColor else Color.White.copy(alpha = 0.58f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Animated segmented horizontal bar (zero layout recompositions)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .clip(Capsule())
+                            .background(Color.White.copy(alpha = 0.10f))
+                    ) {
+                        val segments = ageResult.decadeDistribution
+                        if (segments.isNotEmpty()) {
+                            val gapPx = if (segments.size > 1) 2.5.dp.toPx() else 0f
+                            val totalGapPx = gapPx * (segments.size - 1)
+                            val usableW = (size.width - totalGapPx).coerceAtLeast(1f)
+                            val revealScale = barFillAnim.coerceIn(0f, 1f)
+                            var curX = 0f
+
+                            segments.forEachIndexed { idx, stat ->
+                                val segW = (usableW * stat.fraction * revealScale).coerceAtLeast(0f)
+                                val baseColor = decadeColors[idx % decadeColors.size]
+                                val isDimmed = selectedDecadeStart != null && selectedDecadeStart != stat.decadeStart
+                                val drawColor = if (isDimmed) baseColor.copy(alpha = 0.28f) else baseColor
+                                if (segW > 0.5f) {
+                                    drawRoundRect(
+                                        color = drawColor,
+                                        topLeft = Offset(curX, 0f),
+                                        size = Size(segW, size.height),
+                                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                                    )
+                                }
+                                curX += segW + gapPx
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Compact interactive decade pills
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        ageResult.decadeDistribution.forEachIndexed { idx, stat ->
+                            val segColor = decadeColors[idx % decadeColors.size]
+                            val isSelected = selectedDecadeStart == stat.decadeStart
+                            Row(
+                                modifier = Modifier
+                                    .clip(Capsule())
+                                    .background(
+                                        if (isSelected) segColor.copy(alpha = 0.26f)
+                                        else Color.Black.copy(alpha = 0.22f)
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.dp else 0.65.dp,
+                                        color = if (isSelected) segColor else Color.White.copy(alpha = 0.22f),
+                                        shape = Capsule()
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        if (hapticsEnabled) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        val nextSelected = if (isSelected) null else stat.decadeStart
+                                        selectedDecadeStart = nextSelected
+                                        onInspectingChange(nextSelected != null)
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(segColor)
+                                )
+                                Text(
+                                    text = "${stat.shortLabel} ${stat.percentage}%",
+                                    style = TextStyle(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum",
+                                        color = Color.White
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    val oldest = ageResult.oldestTrack
+                    val newest = ageResult.newestTrack
+                    if (oldest != null && newest != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.75.dp)
+                                .background(Color.White.copy(alpha = 0.14f))
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "EARLIEST · ${oldest.releaseYear}",
+                                    color = accentColor,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Text(
+                                    text = oldest.title,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "→",
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text(
+                                    text = "LATEST · ${newest.releaseYear}",
+                                    color = VividCyan,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Text(
+                                    text = newest.title,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// SLIDE 7 — SHAREABLE 9:16 SUMMARY CARD + SHARE / SAVE BUTTONS
 // =========================================================================
 @Composable
-fun Slide6SummaryView(
+fun Slide7SummaryView(
     recap: LumaRecapData,
     colorSet: ArtworkColorSet,
     isCurrentSlide: Boolean,
@@ -1512,7 +2141,7 @@ private fun RecapShareSummaryCard(
                 }
             }
 
-            // Bottom Stats Footer: Total Minutes + Persona
+            // Bottom Stats Footer: Listening Age + Total Minutes + Persona
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1525,46 +2154,105 @@ private fun RecapShareSummaryCard(
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column {
-                        Text(
-                            text = "${recap.totalMinutes}",
-                            style = TextStyle(
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Black,
-                                fontFeatureSettings = "tnum",
-                                color = Color.White
+                    if (recap.listeningAge.isEligible) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "LISTENING AGE",
+                                    color = accentColor,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(Capsule())
+                                        .background(accentColor.copy(alpha = 0.22f))
+                                        .border(0.6.dp, accentColor.copy(alpha = 0.65f), Capsule())
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "${recap.listeningAge.listeningAge}",
+                                        style = TextStyle(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Black,
+                                            fontFeatureSettings = "tnum",
+                                            color = Color.White
+                                        )
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = recap.listeningAge.dominantEraLabel,
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        )
-                        Text(
-                            text = "MINUTES LISTENED",
-                            color = Color.White.copy(alpha = 0.68f),
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.65.dp)
+                                .background(Color.White.copy(alpha = 0.14f))
                         )
                     }
 
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "LISTENING PERSONA",
-                            color = accentColor,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        )
-                        Text(
-                            text = recap.persona.title,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "${recap.totalMinutes}",
+                                style = TextStyle(
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFeatureSettings = "tnum",
+                                    color = Color.White
+                                )
+                            )
+                            Text(
+                                text = "MINUTES LISTENED",
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "LISTENING PERSONA",
+                                color = accentColor,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                            Text(
+                                text = recap.persona.title,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

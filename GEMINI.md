@@ -11,7 +11,7 @@
 
 - **Keep existing internal identifiers intact** so user upgrades preserve Room playlists, offline downloads, settings, and YouTube Music sessions:
   - `applicationId`: `"com.victustune.liquid"` (`app/build.gradle.kts`)
-  - Room database name: `"victustune_database"` (`VictusTuneDatabase.kt`, currently **`version = 9`**)
+  - Room database name: `"victustune_database"` (`VictusTuneDatabase.kt`, currently **`version = 10`**)
   - DataStore preferences name: `"victustune_settings"` (`PreferencesManager.kt`)
   - Crypto fallback key in `CryptoManager.kt`: `"VictusTuneStaticSecKeyFallback12"` (do not alter; used for stored cookie decryption)
 - **Icons & Logo:** `#1D222F` background (`res/drawable/ic_launcher_background.xml`), white emblem (`res/drawable-nodpi/ic_launcher_foreground.png`, `res/drawable-nodpi/ic_luma_logo.png`), and `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher*.png`.
@@ -24,10 +24,10 @@
 - **DI & Lifecycle (`VictusTuneApp.kt`):** Manual `AppContainer` singleton holding OkHttp, `InnerTubeClient`, `StreamResolver` (NewPipeExtractor + best-quality Opus/AAC selector), `AuthManager`, `VictusTuneDatabase`, `PreferencesManager`, `DownloadRepository`, `PlaylistDownloadManager`, `LyricsRepository`, `RecapRepository`, `SpatialAudioController`, `EqAudioController`, `LoudnessNormalizer`, and `MusicController`.
 - **Navigation (`ui/screens/MainScreen.kt`):** Custom `SubScreen` sealed hierarchy (`Main`, `Search`, `Equalizer`, `Settings`, `Login`, `Recap`, `AlbumDetail`, `ArtistDetail`, `PlaylistDetail`, `DownloadedPlaylistDetail`, `FavoritesDetail`, `RemoteDetail`) managed with `backStack = remember { mutableStateListOf<SubScreen>() }`, `AnimatedContent`, and prioritized `BackHandler` stack (no `NavHost` used).
   - Full-screen destinations (`SubScreen.Settings`, `SubScreen.Login`, `SubScreen.Recap`) and `isNowPlayingExpanded` hide `FloatingMacDock` and `MiniPlayer` cleanly.
-- **Database Schema (`VictusTuneDatabase` v9):**
-  - Migrations: `MIGRATION_6_7` (`lyrics_cache`), `MIGRATION_7_8` (`downloaded_playlists`, `downloaded_playlist_tracks`, extended `downloaded_tracks`), `MIGRATION_8_9` (`listening_events`).
+- **Database Schema (`VictusTuneDatabase` v10):**
+  - Migrations: `MIGRATION_6_7` (`lyrics_cache`), `MIGRATION_7_8` (`downloaded_playlists`, `downloaded_playlist_tracks`, extended `downloaded_tracks`), `MIGRATION_8_9` (`listening_events`), `MIGRATION_9_10` (`listening_events.releaseYear`).
   - Always bump version and write explicit non-destructive `Migration(x, y)` SQL when altering Room tables.
-- **Data Flows (`PlayerViewModel.kt`):** Exposes `StateFlow`s for library media, playback state & isolated `PlaybackProgressState`, Explore feed, Offline `DownloadedPlaylistSummary`, synced lyrics (`LyricsResult`), `SoundStudioSettings`, `SpatialAudioSettings`, `AppearancePreferences`, and `LumaRecapData`.
+- **Data Flows (`PlayerViewModel.kt`):** Exposes `StateFlow`s for library media, playback state & isolated `PlaybackProgressState`, Explore feed, Offline `DownloadedPlaylistSummary`, synced lyrics (`LyricsResult`), `SoundStudioSettings`, `SpatialAudioSettings`, `AppearancePreferences`, and `LumaRecapData` (including `ListeningAgeResult`).
 
 ---
 
@@ -63,7 +63,7 @@
 - `app/src/main/java/com/victustune/player/ui/screens/recap/RecapImageExporter.kt`
 - `app/src/main/java/com/victustune/player/data/lyrics/LyricsEntity.kt` · `LyricsDao.kt` · `LyricsModels.kt` · `LyricsRepository.kt`
 - `app/src/main/java/com/victustune/player/data/local/recap/ListeningEventEntity.kt` · `ListeningEventDao.kt`
-- `app/src/main/java/com/victustune/player/data/recap/ListeningSessionTracker.kt` · `RecapModels.kt` · `RecapCalculator.kt` · `RecapRepository.kt`
+- `app/src/main/java/com/victustune/player/data/recap/ListeningSessionTracker.kt` · `ReleaseYearParser.kt` · `RecapModels.kt` · `RecapCalculator.kt` · `RecapRepository.kt`
 
 ### Playback, DSP & Offline Downloads
 - `app/src/main/java/com/victustune/player/playback/PlaybackService.kt`
@@ -119,7 +119,7 @@ AudioTrack / Android 13+ Spatializer Hardware Path
 ```
 
 - **Equal-Power Crossfade (`PlaybackService.kt`):** Runs a secondary handoff `ManagedPlayer` (`handleAudioFocus = false`) with cos/sin equal-power curves (`cos(θ)` outgoing / `sin(θ)` incoming), atomic session handoff, and flush/start accounting into `ListeningSessionTracker`.
-- **Recap Continuous Logging (`PlaybackService.kt`):** Uses monotonic `SystemClock.elapsedRealtime()` only when `isPlaying == true` (immune to pauses/scrubbing), logging a `ListeningEventEntity` on transition, `STATE_ENDED`, crossfade promotion, or `onDestroy` if `listenedMs >= 30_000L` or (`trackDurationMs > 0 && listenedMs >= trackDurationMs * 0.5f`).
+- **Recap Continuous Logging & Listening Age (`PlaybackService.kt`, `RecapCalculator.kt`, `LumaRecapScreen.kt`):** Uses monotonic `SystemClock.elapsedRealtime()` only when `isPlaying == true` (immune to pauses/scrubbing), logging a `ListeningEventEntity` (with `releaseYear` extracted via `ReleaseYearParser` from YouTube Music `Released on:` / `℗`/`©` / subtitle hints / publishDate or local MediaStore & ID3/Vorbis tags) on transition, `STATE_ENDED`, crossfade promotion, or `onDestroy` if `listenedMs >= 30_000L` or (`trackDurationMs > 0 && listenedMs >= trackDurationMs * 0.5f`). Computes the reminiscence-bump `ListeningAgeResult` (rolling 5-year peak + weighted median blend, decade breakdown, and oldest/newest time span) for the 7-slide crystal-clear Liquid Glass Recap story, 1080×1920 PNG summary card, and Home Recap banner pill, with capped background Room backfill (`RecapRepository.backfillMissingReleaseYears`).
 
 ---
 

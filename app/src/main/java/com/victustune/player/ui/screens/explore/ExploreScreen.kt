@@ -46,6 +46,7 @@ fun ExploreScreen(
     onPlaylistClick: (RemotePlaylist) -> Unit,
     recapPreviewMinutes: Int = 0,
     recapTotalEventsCount: Int = 0,
+    recapListeningAge: Int? = null,
     recapAccentColor: Color = VividCyan,
     onOpenRecap: () -> Unit = {},
     topContentPadding: Dp = 0.dp,
@@ -72,6 +73,7 @@ fun ExploreScreen(
                         totalEventsCount = recapTotalEventsCount,
                         accentColor = recapAccentColor,
                         onClick = onOpenRecap,
+                        listeningAge = recapListeningAge,
                         useLiveBackdrop = false
                     )
                     Column(
@@ -118,6 +120,7 @@ fun ExploreScreen(
                             totalEventsCount = recapTotalEventsCount,
                             accentColor = recapAccentColor,
                             onClick = onOpenRecap,
+                            listeningAge = recapListeningAge,
                             useLiveBackdrop = false,
                             modifier = Modifier.padding(horizontal = 20.dp)
                         )

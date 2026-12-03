@@ -408,6 +408,7 @@ fun MainScreen(
                                 },
                                 recapPreviewMinutes = recapPreviewMinutes,
                                 recapTotalEventsCount = recapTotalEventCount,
+                                recapListeningAge = recapData.listeningAge.takeIf { it.isEligible }?.listeningAge,
                                 recapAccentColor = accentColor,
                                 onOpenRecap = {
                                     viewModel.prepareRecapOnOpen()
@@ -452,6 +453,7 @@ fun MainScreen(
                                 },
                                 recapPreviewMinutes = recapPreviewMinutes,
                                 recapTotalEventsCount = recapTotalEventCount,
+                                recapListeningAge = recapData.listeningAge.takeIf { it.isEligible }?.listeningAge,
                                 recapAccentColor = accentColor,
                                 onOpenRecap = {
                                     viewModel.prepareRecapOnOpen()
@@ -682,6 +684,7 @@ fun MainScreen(
                             onExportDownloads = { exportTarget = ExportTarget.Downloads },
                             recapPreviewMinutes = recapPreviewMinutes,
                             recapTotalEventsCount = recapTotalEventCount,
+                            recapListeningAge = recapData.listeningAge.takeIf { it.isEligible }?.listeningAge,
                             onOpenRecap = {
                                 viewModel.prepareRecapOnOpen()
                                 navigateTo(SubScreen.Recap)

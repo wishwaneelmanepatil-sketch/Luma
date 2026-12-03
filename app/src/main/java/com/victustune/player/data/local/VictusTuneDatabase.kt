@@ -44,7 +44,7 @@ import com.victustune.player.data.lyrics.LyricsEntity
         DownloadedPlaylistTrackCrossRef::class,
         ListeningEventEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class VictusTuneDatabase : RoomDatabase() {
@@ -149,6 +149,12 @@ abstract class VictusTuneDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `listening_events` ADD COLUMN `releaseYear` INTEGER")
+            }
+        }
+
         fun getInstance(context: Context): VictusTuneDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -156,7 +162,7 @@ abstract class VictusTuneDatabase : RoomDatabase() {
                     VictusTuneDatabase::class.java,
                     "victustune_database"
                 )
-                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

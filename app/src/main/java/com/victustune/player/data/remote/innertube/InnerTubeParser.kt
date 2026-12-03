@@ -3,6 +3,7 @@ package com.victustune.player.data.remote.innertube
 import com.victustune.player.data.lyrics.LyricsResult
 import com.victustune.player.data.lyrics.TimedLyricLine
 import com.victustune.player.data.model.*
+import com.victustune.player.data.recap.ReleaseYearParser
 import kotlinx.serialization.json.*
 
 object InnerTubeParser {
@@ -51,7 +52,8 @@ object InnerTubeParser {
                         videoId = videoId,
                         title = title,
                         artist = subtitle.ifEmpty { "Unknown Artist" },
-                        thumbnailUrl = thumb
+                        thumbnailUrl = thumb,
+                        releaseYear = ReleaseYearParser.extractYearFromSubtitle(subtitle)
                     )
                 )
             } else if (browseId != null) {
@@ -91,6 +93,7 @@ object InnerTubeParser {
         var pageTitle = extractHeaderTitle(json)
         val headerThumb = extractHeaderThumbnail(json)
         val description = extractHeaderDescription(json)
+        val headerReleaseYear = extractHeaderReleaseYear(json)
         val sections = mutableListOf<BrowseSection>()
         val pageTracks = mutableListOf<RemoteTrack>()
         val continuationToken = findContinuationToken(json)
@@ -116,7 +119,15 @@ object InnerTubeParser {
                     val thumb = extractThumbnail(twoRow)
 
                     if (videoId != null && title.isNotEmpty()) {
-                        secTracks.add(RemoteTrack(videoId = videoId, title = title, artist = subtitle, thumbnailUrl = thumb))
+                        secTracks.add(
+                            RemoteTrack(
+                                videoId = videoId,
+                                title = title,
+                                artist = subtitle,
+                                thumbnailUrl = thumb,
+                                releaseYear = ReleaseYearParser.extractYearFromSubtitle(subtitle)
+                            )
+                        )
                     } else if (browseId != null) {
                         if (browseId.startsWith("MPREb_") || subtitle.contains("Album", ignoreCase = true)) {
                             secAlbums.add(RemoteAlbum(browseId = browseId, title = title, artist = subtitle, thumbnailUrl = thumb))
@@ -150,7 +161,13 @@ object InnerTubeParser {
         findAllObjects(json, "musicResponsiveListItemRenderer") { item ->
             val track = parseTrackFromResponsiveItem(item)
             if (track != null) {
-                pageTracks.add(track)
+                pageTracks.add(
+                    if (track.releaseYear == null && headerReleaseYear != null) {
+                        track.copy(releaseYear = headerReleaseYear)
+                    } else {
+                        track
+                    }
+                )
             }
         }
 
@@ -217,6 +234,7 @@ object InnerTubeParser {
         var album = ""
         var durationText = ""
         var channelId: String? = null
+        var releaseYear: Int? = null
 
         col1Runs?.forEachIndexed { index, runElement ->
             val runObj = runElement.jsonObject
@@ -224,28 +242,37 @@ object InnerTubeParser {
             if (runText == " • " || runText == "•") return@forEachIndexed
 
             val runBrowseId = runObj["navigationEndpoint"]?.jsonObject?.get("browseEndpoint")?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
+            val parsedYear = ReleaseYearParser.extractYearFromSubtitle(runText)
 
             if (runBrowseId != null && runBrowseId.startsWith("UC")) {
                 artist = runText
                 channelId = runBrowseId
             } else if (runBrowseId != null && runBrowseId.startsWith("MPREb_")) {
                 album = runText
+                if (releaseYear == null && parsedYear != null && runText.trim().matches(Regex("""^.*\b\d{4}\b.*$"""))) {
+                    releaseYear = parsedYear
+                }
             } else if (runText.matches(Regex("\\d+:\\d+(:\\d+)?"))) {
                 durationText = runText
+            } else if (parsedYear != null && runText.trim().matches(Regex("""^(19[2-9]\d|20\d{2})$"""))) {
+                releaseYear = parsedYear
             } else if (artist.isEmpty()) {
                 artist = runText
-            } else if (album.isEmpty() && !runText.contains("views", ignoreCase = true)) {
+            } else if (album.isEmpty() && !runText.contains("views", ignoreCase = true) && !runText.contains("plays", ignoreCase = true)) {
                 album = runText
+            } else if (releaseYear == null && parsedYear != null) {
+                releaseYear = parsedYear
             }
         }
 
-        // Additional columns might contain duration
-        if (durationText.isEmpty() && flexColumns.size > 2) {
+        // Additional columns might contain duration or release year
+        if ((durationText.isEmpty() || releaseYear == null) && flexColumns.size > 2) {
             for (i in 2 until flexColumns.size) {
                 val txt = extractText(flexColumns[i].jsonObject["musicResponsiveListItemFlexColumnRenderer"]?.jsonObject?.get("text"))
-                if (txt.matches(Regex("\\d+:\\d+(:\\d+)?"))) {
+                if (durationText.isEmpty() && txt.matches(Regex("\\d+:\\d+(:\\d+)?"))) {
                     durationText = txt
-                    break
+                } else if (releaseYear == null) {
+                    ReleaseYearParser.extractYearFromSubtitle(txt)?.let { releaseYear = it }
                 }
             }
         }
@@ -260,7 +287,8 @@ object InnerTubeParser {
             durationMs = parseDurationMs(durationText),
             durationText = durationText.ifEmpty { null },
             thumbnailUrl = thumb,
-            channelId = channelId
+            channelId = channelId,
+            releaseYear = releaseYear
         )
     }
 
@@ -352,6 +380,17 @@ object InnerTubeParser {
             ?: header["musicResponsiveHeaderRenderer"]?.jsonObject
             ?: return ""
         return extractText(detailHeader["description"])
+    }
+
+    private fun extractHeaderReleaseYear(json: JsonObject): Int? {
+        val header = json["header"]?.jsonObject ?: return null
+        val detailHeader = header["musicDetailHeaderRenderer"]?.jsonObject
+            ?: header["musicResponsiveHeaderRenderer"]?.jsonObject
+            ?: return null
+        val subtitleText = extractText(detailHeader["subtitle"])
+        val secondSubtitleText = extractText(detailHeader["secondSubtitle"])
+        return ReleaseYearParser.extractYearFromSubtitle(subtitleText)
+            ?: ReleaseYearParser.extractYearFromSubtitle(secondSubtitleText)
     }
 
     private fun extractText(element: JsonElement?): String {
@@ -660,6 +699,40 @@ object InnerTubeParser {
         }
 
         return plainResult
+    }
+
+    data class PlayerTrackInfo(
+        val loudnessDb: Float? = null,
+        val releaseYear: Int? = null,
+        val hasDescriptionOrMicroformat: Boolean = false
+    )
+
+    /**
+     * Parses `loudnessDb` and true song `releaseYear` from InnerTube `/youtubei/v1/player` responses.
+     */
+    fun parsePlayerTrackInfo(
+        json: JsonObject,
+        subtitleYearHint: Int? = null
+    ): PlayerTrackInfo {
+        val loudnessDb = parseLoudnessDb(json)
+        val shortDescription = json["videoDetails"]?.jsonObject
+            ?.get("shortDescription")?.jsonPrimitive?.contentOrNull
+        val microformatRenderer = json["microformat"]?.jsonObject
+            ?.get("playerMicroformatRenderer")?.jsonObject
+        val publishDate = microformatRenderer?.get("publishDate")?.jsonPrimitive?.contentOrNull
+        val uploadDate = microformatRenderer?.get("uploadDate")?.jsonPrimitive?.contentOrNull
+
+        val releaseYear = ReleaseYearParser.extractYoutubeReleaseYear(
+            shortDescription = shortDescription,
+            subtitleYearHint = subtitleYearHint,
+            publishDate = publishDate,
+            uploadDate = uploadDate
+        )
+        return PlayerTrackInfo(
+            loudnessDb = loudnessDb,
+            releaseYear = releaseYear,
+            hasDescriptionOrMicroformat = !shortDescription.isNullOrBlank() || microformatRenderer != null
+        )
     }
 
     /**

@@ -1,20 +1,30 @@
 package com.victustune.player.data.recap
 
+import com.victustune.player.data.download.NetworkMonitor
 import com.victustune.player.data.local.recap.ListeningEventDao
 import com.victustune.player.data.local.recap.ListeningEventEntity
+import com.victustune.player.data.remote.innertube.InnerTubeClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Collections
 
 /**
  * Local analytics repository computing reactive [LumaRecapData] snapshots from Room
  * without any network dependency or tracking upload.
  */
 class RecapRepository(
-    private val listeningEventDao: ListeningEventDao
+    private val listeningEventDao: ListeningEventDao,
+    private val innerTubeClient: InnerTubeClient? = null,
+    private val networkMonitor: NetworkMonitor? = null
 ) {
+    private val backfillMutex = Mutex()
+    private val attemptedBackfillTrackIds = Collections.synchronizedSet(mutableSetOf<String>())
+
     fun observeAllEvents(): Flow<List<ListeningEventEntity>> = listeningEventDao.observeAllEvents()
 
     fun observeRecap(timeframeFlow: Flow<RecapTimeframe>): Flow<LumaRecapData> {
@@ -43,7 +53,53 @@ class RecapRepository(
     }
 
     suspend fun clearRecapHistory() = withContext(Dispatchers.IO) {
+        attemptedBackfillTrackIds.clear()
         listeningEventDao.clearAllEvents()
+    }
+
+    /**
+     * Lightweight, non-blocking background helper that backfills missing `releaseYear` values
+     * for up to [maxTracks] top YouTube Music tracks per Recap open when online.
+     */
+    suspend fun backfillMissingReleaseYears(maxTracks: Int = 15): Int = withContext(Dispatchers.IO) {
+        val client = innerTubeClient ?: return@withContext 0
+        if (networkMonitor?.isOnline?.value == false || maxTracks <= 0) {
+            return@withContext 0
+        }
+
+        backfillMutex.withLock {
+            if (networkMonitor?.isOnline?.value == false) return@withLock 0
+            val candidates = runCatching {
+                listeningEventDao.getTopTrackIdsMissingReleaseYear(
+                    sourceType = ListeningEventEntity.SOURCE_YOUTUBE_MUSIC,
+                    limit = maxTracks * 2
+                )
+            }.getOrDefault(emptyList())
+                .filter { trackId ->
+                    trackId.isNotBlank() &&
+                        !trackId.startsWith("local_") &&
+                        !trackId.startsWith("archive_") &&
+                        !trackId.startsWith("demo_") &&
+                        !attemptedBackfillTrackIds.contains(trackId)
+                }
+                .take(maxTracks)
+
+            if (candidates.isEmpty()) return@withLock 0
+
+            var updatedCount = 0
+            for (trackId in candidates) {
+                if (networkMonitor?.isOnline?.value == false) break
+                attemptedBackfillTrackIds.add(trackId)
+                val year = runCatching { client.fetchReleaseYear(trackId) }.getOrNull()
+                if (year != null) {
+                    runCatching {
+                        listeningEventDao.backfillReleaseYearForTrack(trackId, year)
+                        updatedCount += 1
+                    }
+                }
+            }
+            updatedCount
+        }
     }
 
     /**
@@ -174,6 +230,106 @@ class RecapRepository(
         val totalListenedMs = (88_920_000L * scale).toLong()
         val totalMinutes = (totalListenedMs / 60_000L).toInt()
 
+        val demoDatedEvents = listOf(
+            ListeningEventEntity(
+                trackId = "demo_80s_1",
+                title = "Neon Cassette (1984)",
+                artist = "A-Ha Echo",
+                artworkUrl = demoArt[3],
+                sourceType = ListeningEventEntity.SOURCE_YOUTUBE_MUSIC,
+                trackDurationMs = 225_000L,
+                listenedMs = (1_800_000L * scale).toLong(),
+                completedAt = System.currentTimeMillis() - 500_000L,
+                hourOfDay = 21,
+                dayOfWeek = 5,
+                releaseYear = 1984
+            ),
+            ListeningEventEntity(
+                trackId = "demo_90s_1",
+                title = "Velvet Static",
+                artist = "Oasis Drift",
+                artworkUrl = demoArt[2],
+                sourceType = ListeningEventEntity.SOURCE_YOUTUBE_MUSIC,
+                trackDurationMs = 240_000L,
+                listenedMs = (3_200_000L * scale).toLong(),
+                completedAt = System.currentTimeMillis() - 400_000L,
+                hourOfDay = 22,
+                dayOfWeek = 5,
+                releaseYear = 1997
+            ),
+            ListeningEventEntity(
+                trackId = "demo_1",
+                title = "Midnight Telemetry",
+                artist = "Velvet Horizon",
+                album = "Glass Signal",
+                artworkUrl = demoArt[0],
+                sourceType = ListeningEventEntity.SOURCE_YOUTUBE_MUSIC,
+                trackDurationMs = 234_000L,
+                listenedMs = topSongs[0].totalListenedMs,
+                completedAt = System.currentTimeMillis() - 300_000L,
+                hourOfDay = 23,
+                dayOfWeek = 6,
+                releaseYear = 2009
+            ),
+            ListeningEventEntity(
+                trackId = "demo_2",
+                title = "Prism Drift (FLAC)",
+                artist = "Kairo Dusk",
+                album = "Nocturne Tape",
+                artworkUrl = demoArt[1],
+                sourceType = ListeningEventEntity.SOURCE_ARCHIVE,
+                trackDurationMs = 252_000L,
+                listenedMs = topSongs[1].totalListenedMs,
+                completedAt = System.currentTimeMillis() - 250_000L,
+                hourOfDay = 23,
+                dayOfWeek = 6,
+                releaseYear = 2008
+            ),
+            ListeningEventEntity(
+                trackId = "demo_3",
+                title = "Refraction Ave",
+                artist = "Velvet Horizon",
+                album = "Glass Signal",
+                artworkUrl = demoArt[2],
+                sourceType = ListeningEventEntity.SOURCE_DOWNLOADED,
+                trackDurationMs = 210_000L,
+                listenedMs = topSongs[2].totalListenedMs,
+                completedAt = System.currentTimeMillis() - 200_000L,
+                hourOfDay = 22,
+                dayOfWeek = 6,
+                releaseYear = 2010
+            ),
+            ListeningEventEntity(
+                trackId = "demo_4",
+                title = "Aurora Overdrive",
+                artist = "Nadia Solis",
+                album = "Analog Dawn",
+                artworkUrl = demoArt[3],
+                sourceType = ListeningEventEntity.SOURCE_LOCAL,
+                trackDurationMs = 204_000L,
+                listenedMs = topSongs[3].totalListenedMs,
+                completedAt = System.currentTimeMillis() - 150_000L,
+                hourOfDay = 20,
+                dayOfWeek = 7,
+                releaseYear = 2015
+            ),
+            ListeningEventEntity(
+                trackId = "demo_5",
+                title = "Cyan Reverie",
+                artist = "Luma Session Band",
+                album = "Late Frequencies",
+                artworkUrl = demoArt[4],
+                sourceType = ListeningEventEntity.SOURCE_YOUTUBE_MUSIC,
+                trackDurationMs = 240_000L,
+                listenedMs = topSongs[4].totalListenedMs,
+                completedAt = System.currentTimeMillis() - 100_000L,
+                hourOfDay = 19,
+                dayOfWeek = 7,
+                releaseYear = 2024
+            )
+        )
+        val demoListeningAge = RecapCalculator.computeListeningAge(demoDatedEvents)
+
         return LumaRecapData(
             timeframe = timeframe,
             isDemo = true,
@@ -200,12 +356,14 @@ class RecapRepository(
                 tagline = "Your finest listening sessions unfold long after the city goes quiet.",
                 badgeLabel = "Late Night (11 PM)"
             ),
+            listeningAge = demoListeningAge,
             slideArtworkModels = listOf(
                 demoArt[0],
                 demoArt[1],
                 demoArt[0],
                 demoArt[2],
                 demoArt[0],
+                demoListeningAge.dominantEraTopTrack?.artworkModel ?: demoArt[0],
                 demoArt[0]
             )
         )

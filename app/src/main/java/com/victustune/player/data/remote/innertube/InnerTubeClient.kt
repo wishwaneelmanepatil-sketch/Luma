@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
@@ -48,6 +49,7 @@ class InnerTubeClient(
     private var clientVersion: String = "1.20261122.17.00"
 
     private val refreshMutex = Mutex()
+    private val playerInfoCache = ConcurrentHashMap<String, InnerTubeParser.PlayerTrackInfo>()
     private val apiKeyPattern = Pattern.compile("\"INNERTUBE_API_KEY\":\"([^\"]+)\"")
     private val clientVersionPattern = Pattern.compile("\"INNERTUBE_CLIENT_VERSION\":\"([^\"]+)\"")
 
@@ -559,19 +561,56 @@ class InnerTubeClient(
         }
     }
 
+    fun getCachedReleaseYear(videoId: String): Int? = playerInfoCache[videoId]?.releaseYear
+
+    /**
+     * Queries InnerTube `/youtubei/v1/player` to extract both track loudness (`loudnessDb`)
+     * and true release year (`Released on:` -> `℗`/`©` -> `subtitleYearHint` -> `publishDate`/`uploadDate`).
+     */
+    suspend fun fetchPlayerTrackInfo(
+        videoId: String,
+        subtitleYearHint: Int? = null
+    ): InnerTubeParser.PlayerTrackInfo? = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext null
+        val cached = playerInfoCache[videoId]
+        if (cached != null) {
+            val resolvedYear = cached.releaseYear
+                ?: com.victustune.player.data.recap.ReleaseYearParser.normalizeYear(subtitleYearHint)
+            return@withContext if (resolvedYear != cached.releaseYear) {
+                cached.copy(releaseYear = resolvedYear)
+            } else {
+                cached
+            }
+        }
+
+        val info = runCatching { executeFetchPlayerTrackInfo(videoId, subtitleYearHint) }.getOrNull()
+            ?: runCatching {
+                refreshKeyIfNeeded()
+                executeFetchPlayerTrackInfo(videoId, subtitleYearHint)
+            }.getOrNull()
+
+        if (info != null) {
+            playerInfoCache[videoId] = info
+        }
+        info
+    }
+
+    suspend fun fetchReleaseYear(
+        videoId: String,
+        subtitleYearHint: Int? = null
+    ): Int? = fetchPlayerTrackInfo(videoId, subtitleYearHint)?.releaseYear
+
     /**
      * Queries InnerTube `/youtubei/v1/player` to extract track loudness (`playerConfig.audioConfig.loudnessDb`,
      * relative to -14 LUFS) without altering playback stream routing.
      */
-    suspend fun fetchLoudnessDb(videoId: String): Float? = withContext(Dispatchers.IO) {
-        if (videoId.isBlank()) return@withContext null
-        runCatching { executeFetchLoudnessDb(videoId) }.getOrNull() ?: runCatching {
-            refreshKeyIfNeeded()
-            executeFetchLoudnessDb(videoId)
-        }.getOrNull()
-    }
+    suspend fun fetchLoudnessDb(videoId: String): Float? =
+        fetchPlayerTrackInfo(videoId)?.loudnessDb
 
-    private fun executeFetchLoudnessDb(videoId: String): Float? {
+    private fun executeFetchPlayerTrackInfo(
+        videoId: String,
+        subtitleYearHint: Int?
+    ): InnerTubeParser.PlayerTrackInfo? {
         val url = "$baseUrl/player?key=$apiKey"
         val body = buildJsonObject {
             put("context", buildAndroidMusicContext())
@@ -580,13 +619,42 @@ class InnerTubeClient(
         val req = createAndroidMusicRequestBuilder(url)
             .post(body.toString().toRequestBody(jsonMediaType))
             .build()
-        client.newCall(req).execute().use { resp ->
+        val androidInfo = client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IOException("InnerTube player failed with HTTP ${resp.code}")
             }
             val raw = resp.body?.string() ?: return null
             val parsed = json.parseToJsonElement(raw).jsonObject
-            return InnerTubeParser.parseLoudnessDb(parsed)
+            InnerTubeParser.parsePlayerTrackInfo(parsed, subtitleYearHint)
         }
+
+        // If ANDROID_MUSIC omitted both shortDescription and microformat, try WEB_REMIX once for release metadata
+        if (androidInfo.releaseYear == null && !androidInfo.hasDescriptionOrMicroformat) {
+            val webYearInfo = runCatching {
+                val webBody = buildJsonObject {
+                    put("context", buildContext())
+                    put("videoId", videoId)
+                }
+                val webReq = createBaseRequestBuilder(url)
+                    .post(webBody.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(webReq).execute().use { webResp ->
+                    if (!webResp.isSuccessful) return@use null
+                    val raw = webResp.body?.string() ?: return@use null
+                    val parsed = json.parseToJsonElement(raw).jsonObject
+                    InnerTubeParser.parsePlayerTrackInfo(parsed, subtitleYearHint)
+                }
+            }.getOrNull()
+
+            if (webYearInfo != null) {
+                return androidInfo.copy(
+                    loudnessDb = androidInfo.loudnessDb ?: webYearInfo.loudnessDb,
+                    releaseYear = webYearInfo.releaseYear,
+                    hasDescriptionOrMicroformat = webYearInfo.hasDescriptionOrMicroformat
+                )
+            }
+        }
+
+        return androidInfo
     }
 }

@@ -41,6 +41,7 @@ import com.victustune.player.data.local.datastore.PreferencesManager
 import com.victustune.player.data.local.recap.ListeningEventEntity
 import com.victustune.player.data.model.LoopRegion
 import com.victustune.player.data.recap.ListeningSessionTracker
+import com.victustune.player.data.recap.ReleaseYearParser
 import com.victustune.player.data.recap.TrackedTrackMeta
 import com.victustune.player.data.remote.extractor.StreamResolver
 import com.victustune.player.playback.LoopSessionCommands.toSessionBundle
@@ -93,6 +94,7 @@ class PlaybackService : MediaSessionService() {
     private var crossfadeWatcherJob: Job? = null
     private var crossfadeJob: Job? = null
     private var loudnessJob: Job? = null
+    private var releaseYearJob: Job? = null
 
     @Volatile
     private var isCrossfading: Boolean = false
@@ -109,6 +111,7 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_RECAP_ARTWORK_URL = "extra_recap_artwork_url"
         const val EXTRA_RECAP_LOCAL_ARTWORK_PATH = "extra_recap_local_artwork_path"
         const val EXTRA_RECAP_DURATION_MS = "extra_recap_duration_ms"
+        const val EXTRA_RECAP_RELEASE_YEAR = "extra_recap_release_year"
     }
 
     private val activePlayerListener = object : Player.Listener {
@@ -125,11 +128,28 @@ class PlaybackService : MediaSessionService() {
             if (metaGain != null) {
                 eqAudioController?.setLoudnessGainDb(current.eqProcessor, metaGain)
             }
+
+            val currentTrackId = listeningTracker.currentTrackId()
+            if (currentTrackId != null) {
+                val mediaYear = ReleaseYearParser.normalizeYear(
+                    current.exoPlayer.mediaMetadata.releaseYear
+                        ?: current.exoPlayer.mediaMetadata.recordingYear
+                ) ?: extractReleaseYearFromMetadata(selectedAudioFormat?.metadata)
+                if (mediaYear != null) {
+                    listeningTracker.updateReleaseYear(currentTrackId, mediaYear, overwriteExisting = false)
+                }
+            }
         }
 
         @OptIn(UnstableApi::class)
         override fun onMetadata(metadata: Metadata) {
             val current = activeManaged ?: return
+            val currentTrackId = listeningTracker.currentTrackId()
+            if (currentTrackId != null) {
+                extractReleaseYearFromMetadata(metadata)?.let { year ->
+                    listeningTracker.updateReleaseYear(currentTrackId, year, overwriteExisting = false)
+                }
+            }
             val gain = loudnessNormalizer?.extractGainDbFromMetadata(metadata) ?: return
             eqAudioController?.setLoudnessGainDb(current.eqProcessor, gain)
         }
@@ -795,6 +815,68 @@ class PlaybackService : MediaSessionService() {
             listeningTracker.flushAndClear(nowElapsed, nowWall)
         }
         completed?.let { appContainer?.persistListeningEvent(it) }
+
+        if (meta != null) {
+            resolveYoutubeReleaseYearAsync(meta, mediaItem)
+        }
+    }
+
+    private fun resolveYoutubeReleaseYearAsync(meta: TrackedTrackMeta, mediaItem: MediaItem?) {
+        val container = appContainer ?: return
+        val uri = mediaItem?.localConfiguration?.uri
+        val isYoutubeCandidate = (meta.sourceType == ListeningEventEntity.SOURCE_YOUTUBE_MUSIC ||
+            meta.sourceType == ListeningEventEntity.SOURCE_DOWNLOADED) &&
+            !meta.trackId.startsWith("local_") &&
+            !meta.trackId.startsWith("archive_")
+        if (!isYoutubeCandidate) return
+
+        val videoId = if (uri?.scheme == "stream") {
+            uri.host ?: uri.schemeSpecificPart.removePrefix("//")
+        } else {
+            meta.trackId
+        }
+        if (videoId.isBlank()) return
+
+        container.innerTubeClient.getCachedReleaseYear(videoId)?.let { cachedYear ->
+            listeningTracker.updateReleaseYear(meta.trackId, cachedYear, overwriteExisting = true)
+            return
+        }
+        if (container.networkMonitor.isOnline.value == false) return
+
+        releaseYearJob?.cancel()
+        releaseYearJob = serviceScope.launch {
+            val info = container.innerTubeClient.fetchPlayerTrackInfo(
+                videoId = videoId,
+                subtitleYearHint = meta.releaseYear
+            )
+            val resolvedYear = info?.releaseYear
+            if (resolvedYear != null) {
+                listeningTracker.updateReleaseYear(meta.trackId, resolvedYear, overwriteExisting = true)
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun extractReleaseYearFromMetadata(metadata: Metadata?): Int? {
+        if (metadata == null) return null
+        for (i in 0 until metadata.length()) {
+            when (val entry = metadata[i]) {
+                is androidx.media3.extractor.metadata.id3.TextInformationFrame -> {
+                    val id = entry.id.uppercase()
+                    if (id == "TDRC" || id == "TYER" || id == "TDOR" || id == "TDRL") {
+                        val raw = entry.values.firstOrNull() ?: entry.value
+                        ReleaseYearParser.parseLeadingYear(raw)?.let { return it }
+                    }
+                }
+                is androidx.media3.extractor.metadata.flac.VorbisComment -> {
+                    val key = entry.key.uppercase()
+                    if (key == "DATE" || key == "YEAR" || key == "ORIGINALDATE" || key == "ORIGINALYEAR") {
+                        ReleaseYearParser.parseLeadingYear(entry.value)?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
     }
 
     private fun flushAndPersistListeningSession() {
@@ -845,6 +927,17 @@ class PlaybackService : MediaSessionService() {
         val extraDuration = extras?.getLong(EXTRA_RECAP_DURATION_MS, 0L)?.takeIf { it > 0L } ?: 0L
         val durationMs = if (exoDuration > 0L) exoDuration else extraDuration
 
+        val extraYear = if (extras != null && extras.containsKey(EXTRA_RECAP_RELEASE_YEAR)) {
+            ReleaseYearParser.normalizeYear(extras.getInt(EXTRA_RECAP_RELEASE_YEAR))
+        } else {
+            null
+        }
+        val releaseYear = extraYear
+            ?: ReleaseYearParser.normalizeYear(metadata.releaseYear)
+            ?: ReleaseYearParser.normalizeYear(metadata.recordingYear)
+            ?: ReleaseYearParser.normalizeYear(exoPlayer.mediaMetadata.releaseYear)
+            ?: ReleaseYearParser.normalizeYear(exoPlayer.mediaMetadata.recordingYear)
+
         return TrackedTrackMeta(
             trackId = canonicalTrackId,
             title = title,
@@ -853,7 +946,8 @@ class PlaybackService : MediaSessionService() {
             artworkUrl = artworkUrl,
             localArtworkPath = localArtPath,
             sourceType = sourceType,
-            trackDurationMs = durationMs
+            trackDurationMs = durationMs,
+            releaseYear = releaseYear
         )
     }
 
@@ -862,6 +956,7 @@ class PlaybackService : MediaSessionService() {
         stopCrossfadeWatcher()
         cancelCrossfade()
         loudnessJob?.cancel()
+        releaseYearJob?.cancel()
         cancelLoopMessage()
         serviceScope.cancel()
         activeManaged?.exoPlayer?.removeListener(activePlayerListener)

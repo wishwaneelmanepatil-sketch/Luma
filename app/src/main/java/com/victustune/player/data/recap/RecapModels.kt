@@ -2,6 +2,7 @@ package com.victustune.player.data.recap
 
 import androidx.compose.runtime.Immutable
 import java.io.File
+import kotlin.math.roundToInt
 
 enum class RecapTimeframe(
     val label: String,
@@ -58,6 +59,52 @@ data class ListeningPersona(
 )
 
 @Immutable
+data class DecadeStat(
+    val decadeStart: Int,
+    val label: String,
+    val shortLabel: String,
+    val fraction: Float,
+    val trackCount: Int
+) {
+    val percentage: Int
+        get() = (fraction * 100f).roundToInt()
+}
+
+@Immutable
+data class TrackYearHighlight(
+    val trackId: String,
+    val title: String,
+    val artist: String,
+    val releaseYear: Int,
+    val artworkUrl: String? = null,
+    val localArtworkPath: String? = null
+) {
+    val artworkModel: Any?
+        get() = resolveArtworkModel(localArtworkPath = localArtworkPath, artworkUrl = artworkUrl)
+}
+
+@Immutable
+data class ListeningAgeResult(
+    val isEligible: Boolean = false,
+    val qualifiedTracksCount: Int = 0,
+    val requiredTracksCount: Int = MIN_DATED_TRACKS,
+    val listeningAge: Int = 0,
+    val anchorYear: Int = 0,
+    val dominantEraLabel: String = "",
+    val peakFiveYearSpan: String = "",
+    val archetypeTitle: String = "",
+    val playfulTagline: String = "",
+    val decadeDistribution: List<DecadeStat> = emptyList(),
+    val oldestTrack: TrackYearHighlight? = null,
+    val newestTrack: TrackYearHighlight? = null,
+    val dominantEraTopTrack: TrackYearHighlight? = null
+) {
+    companion object {
+        const val MIN_DATED_TRACKS = 3
+    }
+}
+
+@Immutable
 data class LumaRecapData(
     val timeframe: RecapTimeframe = RecapTimeframe.THIS_MONTH,
     val isDemo: Boolean = false,
@@ -79,7 +126,8 @@ data class LumaRecapData(
         tagline = "Pure late-night sessions tuned for crystal clarity.",
         badgeLabel = "Sound Explorer"
     ),
-    val slideArtworkModels: List<Any?> = List(6) { null }
+    val listeningAge: ListeningAgeResult = ListeningAgeResult(),
+    val slideArtworkModels: List<Any?> = List(7) { null }
 ) {
     val hasEnoughHistory: Boolean
         get() = totalTracksPlayed >= MIN_REQUIRED_PLAYS
