@@ -4,4 +4,6 @@
     <string name="playback_channel_description">Active media playback controls and notification</string>
     <string name="download_channel_name">Music Downloads</string>
     <string name="download_channel_description">Active song download notifications and progress</string>
+    <string name="widget_name">Luma Glass Player</string>
+    <string name="widget_description">Crystal-clear Liquid Glass music player with live synced lyrics</string>
 </resources>

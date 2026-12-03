@@ -4,6 +4,9 @@ import com.victustune.player.data.model.Song
 import com.victustune.player.data.remote.innertube.InnerTubeClient
 import com.victustune.player.data.remote.innertube.SearchFilter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -29,6 +32,11 @@ class LyricsRepository(
     suspend fun getCachedLyricsCount(): Int = withContext(Dispatchers.IO) {
         runCatching { lyricsDao.getCachedLyricsCount() }.getOrDefault(0)
     }
+
+    fun observeCachedLyrics(trackId: String): Flow<LyricsResult?> =
+        lyricsDao.observeLyrics(trackId)
+            .map { entity -> entity?.let { entityToResult(it) } }
+            .distinctUntilChanged()
 
     suspend fun loadLyricsForSong(
         song: Song,

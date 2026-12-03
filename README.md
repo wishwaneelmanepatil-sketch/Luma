@@ -2,7 +2,7 @@
 
 **Luma** (formerly *Victus Tune*) — a sleek, audiophile Android music player built with **Kotlin**, **Jetpack Compose**, **Media3**, and **crystal-clear Liquid Glass optics**.
 
-> Current release: **stable release 1.0** (`v1.0`)
+> Current release: **stable release 1.1** (`v1.1`)
 
 ---
 
@@ -32,11 +32,14 @@
 - **Full-Screen Settings & Customization**
   - Dedicated Settings destination with Liquid Glass lens/opacity/saturation tuning, accent color swatches, dynamic artwork tinting, playback transitions, Sound Studio, storage management, and About & Contributions.
 
+- **Liquid Glass Home Screen Widget (Live Synced Lyrics)**
+  - Responsive Jetpack Glance widget (`2×2`, `4×1`, `4×2`, and `4×3+` Tall Lyrics layouts) with Ultra Clear, Balanced, and Poster Glow transparency modes, direct Media3 transport & favorite controls, deep-linking into Now Playing / Lyrics, and battery-safe exact next-line lyric syncing (`PowerManager.isInteractive` + active-widget gated).
+
 ---
 
 ## Tech Stack
 
-- **UI**: Jetpack Compose, Material 3, `io.github.kyant0:backdrop`, Coil 3
+- **UI**: Jetpack Compose, Material 3, Jetpack Glance, `io.github.kyant0:backdrop`, Coil 3
 - **Media & Audio**: AndroidX Media3 (`ExoPlayer`, `MediaSession`), custom 32-bit Float DSP `AudioProcessor`s
 - **Persistence**: Room Database, Jetpack DataStore Preferences
 - **Networking & Streaming**: OkHttp, Ktor, InnerTube API, NewPipe Extractor

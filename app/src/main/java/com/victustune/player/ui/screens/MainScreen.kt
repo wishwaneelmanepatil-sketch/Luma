@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.shapes.Capsule
 import com.victustune.player.VictusTuneApp
+import com.victustune.player.WidgetDeepLinkRequest
 import com.victustune.player.data.download.DownloadStatus
 import com.victustune.player.data.model.*
 import com.victustune.player.data.transfer.ExportFormat
@@ -96,6 +97,8 @@ sealed class SubScreen {
 @Composable
 fun MainScreen(
     viewModel: PlayerViewModel,
+    widgetDeepLinkRequest: WidgetDeepLinkRequest? = null,
+    onConsumeWidgetDeepLink: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -218,9 +221,26 @@ fun MainScreen(
     val currentSubScreen = backStack.lastOrNull() ?: SubScreen.Main
 
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
+    var openLyricsNonce by remember { mutableLongStateOf(0L) }
+    var closeLyricsNonce by remember { mutableLongStateOf(0L) }
     var isQueueOpen by remember { mutableStateOf(false) }
     var isSleepTimerOpen by remember { mutableStateOf(false) }
     var isSearchQueryActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(widgetDeepLinkRequest?.nonce, playbackState.currentSong != null) {
+        val req = widgetDeepLinkRequest ?: return@LaunchedEffect
+        if (playbackState.currentSong != null) {
+            if (req.openNowPlaying) {
+                isNowPlayingExpanded = true
+            }
+            if (req.openLyrics) {
+                openLyricsNonce = req.nonce
+            } else {
+                closeLyricsNonce = req.nonce
+            }
+            onConsumeWidgetDeepLink()
+        }
+    }
 
     // Add to playlist picker dialog state
     var songToAddToPlaylist by remember { mutableStateOf<Song?>(null) }
@@ -647,6 +667,9 @@ fun MainScreen(
                             onToggleLyricsDepthBlur = { viewModel.setLyricsDepthBlurEnabled(it) },
                             onSelectLyricsFontSize = { viewModel.setLyricsFontSize(it) },
                             onSelectLyricsAlignment = { viewModel.setLyricsAlignment(it) },
+                            onSelectWidgetTransparencyMode = { viewModel.setWidgetTransparencyMode(it) },
+                            onToggleWidgetShowLyrics = { viewModel.setWidgetShowLyrics(it) },
+                            onWidgetPinMessage = { msg -> viewModel.emitMessage(msg) },
                             soundStudioSettings = soundStudioSettings,
                             spatialSettings = spatialSettings,
                             spatialStatus = playbackState.spatialStatus,
@@ -1241,6 +1264,8 @@ fun MainScreen(
                 progressStateFlow = viewModel.progressState,
                 lyricsState = lyricsState,
                 accentColor = accentColor,
+                openLyricsNonce = openLyricsNonce,
+                closeLyricsNonce = closeLyricsNonce,
                 onRetryLyrics = { viewModel.retryLyrics() },
                 onNudgeLyricsOffset = { delta -> viewModel.nudgeLyricsOffset(delta) },
                 surfaceTint = surfaceTint,

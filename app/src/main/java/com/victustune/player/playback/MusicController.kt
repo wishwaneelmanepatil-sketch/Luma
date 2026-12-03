@@ -602,6 +602,8 @@ class MusicController(
             putString(PlaybackService.EXTRA_RECAP_TRACK_ID, canonicalTrackId)
             putString(PlaybackService.EXTRA_RECAP_SOURCE_TYPE, sourceType)
             putLong(PlaybackService.EXTRA_RECAP_DURATION_MS, song.durationMs)
+            putLong(PlaybackService.EXTRA_WIDGET_SONG_ID, song.id)
+            putBoolean(PlaybackService.EXTRA_WIDGET_IS_REMOTE, song.isRemote)
             remoteArtUrl?.let { putString(PlaybackService.EXTRA_RECAP_ARTWORK_URL, it) }
             localArtPath?.let { putString(PlaybackService.EXTRA_RECAP_LOCAL_ARTWORK_PATH, it) }
             validReleaseYear?.let { putInt(PlaybackService.EXTRA_RECAP_RELEASE_YEAR, it) }

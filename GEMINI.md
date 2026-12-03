@@ -1,7 +1,7 @@
 # GEMINI.md — Luma Architecture & Engineering Guide
 
 > **App Name:** Luma (formerly *Victus Tune Liquid*)
-> **Current Version:** `1.0` (`versionCode = 6`)
+> **Current Version:** `1.1` (`versionCode = 7`)
 > **Repository:** `wishwaneelmanepatil-sketch/Luma` (`main`)
 > **Namespace / Application ID:** `namespace = "com.victustune.player"`, `applicationId = "com.victustune.liquid"` (debug suffix `.debug`)
 
@@ -15,6 +15,7 @@
   - DataStore preferences name: `"victustune_settings"` (`PreferencesManager.kt`)
   - Crypto fallback key in `CryptoManager.kt`: `"VictusTuneStaticSecKeyFallback12"` (do not alter; used for stored cookie decryption)
 - **Icons & Logo:** `#1D222F` background (`res/drawable/ic_launcher_background.xml`), white emblem (`res/drawable-nodpi/ic_launcher_foreground.png`, `res/drawable-nodpi/ic_luma_logo.png`), and `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher*.png`.
+- **APK Distribution & In-Place Updates:** When building or sharing an APK for the user to install on their device, always build the signed release APK (`./gradlew assembleRelease`, outputting `app/build/outputs/apk/release/app-release.apk` with `applicationId = "com.victustune.liquid"` signed via `~/.android/luma-keystore.properties`) instead of `assembleDebug` (which uses `.debug` and installs a second app).
 - **Lint note:** `app/build.gradle.kts` disables `"NullSafeMutableLiveData"` inside `android.lint` to avoid an AGP 8.7.2 / Lifecycle Kotlin Analysis API crash during `lintVitalAnalyzeRelease`. Keep keystore paths/secrets out of git (`~/.android/luma-keystore.properties`).
 
 ---
@@ -53,6 +54,11 @@
 - `app/src/main/java/com/victustune/player/ui/components/LumaRecapBanner.kt`
 - `app/src/main/java/com/victustune/player/ui/theme/Theme.kt` (`rememberDynamicColors`, `rememberArtworkColorSet`)
 - `app/src/main/java/com/victustune/player/ui/theme/VictusIcons.kt`
+
+### Home Screen Widget (Jetpack Glance)
+- `app/src/main/java/com/victustune/player/ui/widget/MusicGlanceWidget.kt` (`MusicGlanceWidget`, `MusicGlanceWidgetReceiver`)
+- `app/src/main/java/com/victustune/player/ui/widget/MusicWidgetUpdater.kt` · `WidgetLyricsSync.kt` · `WidgetActions.kt` · `WidgetMediaHelper.kt`
+- `app/src/main/res/xml/music_widget_info.xml` · `app/src/main/res/layout/widget_preview_initial.xml`
 
 ### Now Playing, Lyrics & Luma Recap
 - `app/src/main/java/com/victustune/player/ui/screens/nowplaying/NowPlayingSheet.kt`

@@ -61,6 +61,25 @@ enum class LyricsAlignmentOption(val label: String) {
 }
 
 @Immutable
+enum class WidgetTransparencyMode(
+    val label: String,
+    val description: String
+) {
+    ULTRA_CLEAR(
+        label = "Ultra Clear",
+        description = "18% dark glass letting your wallpaper shine through"
+    ),
+    BALANCED(
+        label = "Balanced",
+        description = "34% dark glass for bright or busy wallpapers"
+    ),
+    POSTER_GLOW(
+        label = "Poster Glow",
+        description = "Subtle translucent album art glow behind clear glass"
+    )
+}
+
+@Immutable
 data class AccentSwatch(
     val name: String,
     val argb: Long
@@ -91,5 +110,7 @@ data class AppearancePreferences(
     val hapticFeedbackEnabled: Boolean = true,
     val lyricsDepthBlurEnabled: Boolean = true,
     val lyricsFontSize: LyricsFontSizePreset = LyricsFontSizePreset.DEFAULT,
-    val lyricsAlignment: LyricsAlignmentOption = LyricsAlignmentOption.LEFT
+    val lyricsAlignment: LyricsAlignmentOption = LyricsAlignmentOption.LEFT,
+    val widgetTransparencyMode: WidgetTransparencyMode = WidgetTransparencyMode.ULTRA_CLEAR,
+    val widgetShowLyrics: Boolean = true
 )

@@ -20,6 +20,8 @@ import com.victustune.player.data.model.RepeatMode
 import com.victustune.player.data.model.SliderColorMode
 import com.victustune.player.data.model.SliderPreferences
 import com.victustune.player.data.model.SliderStyle
+import com.victustune.player.data.model.WidgetTransparencyMode
+import com.victustune.player.ui.widget.MusicWidgetUpdater
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -74,6 +76,8 @@ class PreferencesManager(private val context: Context) {
         val LYRICS_DEPTH_BLUR = booleanPreferencesKey("lyrics_depth_blur")
         val LYRICS_FONT_SIZE = stringPreferencesKey("lyrics_font_size")
         val LYRICS_ALIGNMENT = stringPreferencesKey("lyrics_alignment")
+        val WIDGET_TRANSPARENCY_MODE = stringPreferencesKey("widget_transparency_mode")
+        val WIDGET_SHOW_LYRICS = booleanPreferencesKey("widget_show_lyrics")
     }
 
     val downloadQualityFlow: Flow<String> = context.dataStore.data.map { preferences ->
@@ -444,6 +448,13 @@ class PreferencesManager(private val context: Context) {
         } catch (_: Exception) {
             LyricsAlignmentOption.LEFT
         }
+        val widgetMode = try {
+            WidgetTransparencyMode.valueOf(
+                preferences[PreferencesKeys.WIDGET_TRANSPARENCY_MODE] ?: WidgetTransparencyMode.ULTRA_CLEAR.name
+            )
+        } catch (_: Exception) {
+            WidgetTransparencyMode.ULTRA_CLEAR
+        }
 
         AppearancePreferences(
             liquidGlassMode = mode,
@@ -457,7 +468,9 @@ class PreferencesManager(private val context: Context) {
             hapticFeedbackEnabled = preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] ?: true,
             lyricsDepthBlurEnabled = preferences[PreferencesKeys.LYRICS_DEPTH_BLUR] ?: true,
             lyricsFontSize = fontSize,
-            lyricsAlignment = alignment
+            lyricsAlignment = alignment,
+            widgetTransparencyMode = widgetMode,
+            widgetShowLyrics = preferences[PreferencesKeys.WIDGET_SHOW_LYRICS] ?: true
         )
     }
 
@@ -503,5 +516,29 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setLyricsAlignment(alignment: LyricsAlignmentOption) {
         context.dataStore.edit { it[PreferencesKeys.LYRICS_ALIGNMENT] = alignment.name }
+    }
+
+    suspend fun setWidgetTransparencyMode(mode: WidgetTransparencyMode) {
+        var showLyrics = true
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.WIDGET_TRANSPARENCY_MODE] = mode.name
+            showLyrics = prefs[PreferencesKeys.WIDGET_SHOW_LYRICS] ?: true
+        }
+        MusicWidgetUpdater.syncPreferences(context.applicationContext, mode, showLyrics)
+    }
+
+    suspend fun setWidgetShowLyrics(enabled: Boolean) {
+        var mode = WidgetTransparencyMode.ULTRA_CLEAR
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.WIDGET_SHOW_LYRICS] = enabled
+            mode = try {
+                WidgetTransparencyMode.valueOf(
+                    prefs[PreferencesKeys.WIDGET_TRANSPARENCY_MODE] ?: WidgetTransparencyMode.ULTRA_CLEAR.name
+                )
+            } catch (_: Exception) {
+                WidgetTransparencyMode.ULTRA_CLEAR
+            }
+        }
+        MusicWidgetUpdater.syncPreferences(context.applicationContext, mode, enabled)
     }
 }

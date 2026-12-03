@@ -27,8 +27,8 @@ android {
         applicationId = "com.victustune.liquid"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0"
+        versionCode = 7
+        versionName = "1.1"
 
         buildConfigField("String", "META_APP_ID", "\"\"")
 
@@ -129,6 +129,8 @@ dependencies {
     implementation(libs.haze.materials)
     implementation(libs.kyant.backdrop)
     implementation(libs.kyant.shapes)
+    implementation(libs.glance.appwidget)
+    implementation(libs.glance.material3)
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)

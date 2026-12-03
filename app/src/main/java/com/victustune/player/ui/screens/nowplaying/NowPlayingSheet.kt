@@ -54,6 +54,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -171,6 +172,8 @@ fun NowPlayingSheet(
     onNudgeLoopEnd: (Long) -> Unit = {},
     onToggleLoop: () -> Unit = {},
     onClearLoop: () -> Unit = {},
+    openLyricsNonce: Long = 0L,
+    closeLyricsNonce: Long = 0L,
     artworkModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
@@ -199,6 +202,18 @@ fun NowPlayingSheet(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var audioSheetInitialTab by remember { mutableStateOf<Int?>(null) }
     var isLoopModeOpen by remember(song.id) { mutableStateOf(loopRegion.hasBounds || loopRegion.isActive) }
+
+    LaunchedEffect(openLyricsNonce) {
+        if (openLyricsNonce > 0L) {
+            showLyrics = true
+        }
+    }
+
+    LaunchedEffect(closeLyricsNonce) {
+        if (closeLyricsNonce > 0L) {
+            showLyrics = false
+        }
+    }
 
     BackHandler(enabled = showLyrics) {
         showLyrics = false

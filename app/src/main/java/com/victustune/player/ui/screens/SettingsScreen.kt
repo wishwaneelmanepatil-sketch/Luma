@@ -36,8 +36,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import com.victustune.player.ui.widget.MusicGlanceWidgetReceiver
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +94,9 @@ fun SettingsScreen(
     onToggleLyricsDepthBlur: (Boolean) -> Unit,
     onSelectLyricsFontSize: (LyricsFontSizePreset) -> Unit,
     onSelectLyricsAlignment: (LyricsAlignmentOption) -> Unit,
+    onSelectWidgetTransparencyMode: (WidgetTransparencyMode) -> Unit = {},
+    onToggleWidgetShowLyrics: (Boolean) -> Unit = {},
+    onWidgetPinMessage: (String) -> Unit = {},
     soundStudioSettings: SoundStudioSettings,
     spatialSettings: SpatialAudioSettings,
     spatialStatus: SpatialAudioStatus,
@@ -134,6 +141,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val effectiveGlassMode = LocalLiquidGlassMode.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     var headerHeightPx by remember { mutableIntStateOf(0) }
     val headerTopPadding = with(density) { headerHeightPx.toDp() }.coerceAtLeast(86.dp)
@@ -463,6 +472,69 @@ fun SettingsScreen(
                             checked = appearancePreferences.hapticFeedbackEnabled,
                             accentColor = accentColor,
                             onCheckedChange = onToggleHapticFeedback
+                        )
+
+                        SettingsDivider()
+
+                        SettingsSubLabel("Home Screen Widget")
+                        Text(
+                            text = "Widget Transparency",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = TextPrimary,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            WidgetTransparencyMode.entries.forEach { mode ->
+                                LiquidGlassChip(
+                                    selected = appearancePreferences.widgetTransparencyMode == mode,
+                                    onClick = { onSelectWidgetTransparencyMode(mode) },
+                                    label = mode.label,
+                                    accentColor = accentColor,
+                                    useLiveBackdrop = false,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = appearancePreferences.widgetTransparencyMode.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextTertiary
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        GlassSwitchRow(
+                            title = "Show Live Lyrics on Widget",
+                            subtitle = "Sync active lyric lines on 4×2 & tall home screen widgets",
+                            checked = appearancePreferences.widgetShowLyrics,
+                            accentColor = accentColor,
+                            onCheckedChange = onToggleWidgetShowLyrics
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LiquidGlassButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    val pinned = runCatching {
+                                        GlanceAppWidgetManager(context).requestPinGlanceAppWidget(
+                                            receiver = MusicGlanceWidgetReceiver::class.java
+                                        )
+                                    }.getOrDefault(false)
+                                    if (!pinned) {
+                                        onWidgetPinMessage(
+                                            "In-app pinning isn't supported by this launcher — add Luma from your home screen widget picker."
+                                        )
+                                    }
+                                }
+                            },
+                            text = "Add Widget to Home Screen",
+                            isPrimary = true,
+                            accentColor = accentColor,
+                            useLiveBackdrop = false,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }

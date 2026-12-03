@@ -1,10 +1,14 @@
 package com.victustune.player.playback
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -40,12 +44,17 @@ import com.victustune.player.audio.dsp.SpatialAudioProcessor
 import com.victustune.player.data.local.datastore.PreferencesManager
 import com.victustune.player.data.local.recap.ListeningEventEntity
 import com.victustune.player.data.model.LoopRegion
+import com.victustune.player.data.model.WidgetTransparencyMode
 import com.victustune.player.data.recap.ListeningSessionTracker
 import com.victustune.player.data.recap.ReleaseYearParser
 import com.victustune.player.data.recap.TrackedTrackMeta
 import com.victustune.player.data.remote.extractor.StreamResolver
 import com.victustune.player.playback.LoopSessionCommands.toSessionBundle
 import com.victustune.player.playback.cache.MediaCacheManager
+import com.victustune.player.ui.widget.MusicWidgetUpdater
+import com.victustune.player.ui.widget.WidgetLyricsSync
+import com.victustune.player.ui.widget.WidgetMediaHelper
+import com.victustune.player.ui.widget.WidgetTrackSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,6 +62,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -95,6 +106,11 @@ class PlaybackService : MediaSessionService() {
     private var crossfadeJob: Job? = null
     private var loudnessJob: Job? = null
     private var releaseYearJob: Job? = null
+    private var widgetSyncJob: Job? = null
+    private var widgetLyricsSync: WidgetLyricsSync? = null
+    private var screenStateReceiver: BroadcastReceiver? = null
+    private var favoriteSongIds: Set<Long> = emptySet()
+    private var latestWidgetPrefs: Pair<WidgetTransparencyMode, Boolean>? = null
 
     @Volatile
     private var isCrossfading: Boolean = false
@@ -112,6 +128,8 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_RECAP_LOCAL_ARTWORK_PATH = "extra_recap_local_artwork_path"
         const val EXTRA_RECAP_DURATION_MS = "extra_recap_duration_ms"
         const val EXTRA_RECAP_RELEASE_YEAR = "extra_recap_release_year"
+        const val EXTRA_WIDGET_SONG_ID = "extra_widget_song_id"
+        const val EXTRA_WIDGET_IS_REMOTE = "extra_widget_is_remote"
     }
 
     private val activePlayerListener = object : Player.Listener {
@@ -139,6 +157,7 @@ class PlaybackService : MediaSessionService() {
                     listeningTracker.updateReleaseYear(currentTrackId, mediaYear, overwriteExisting = false)
                 }
             }
+            pushCurrentWidgetTrackState()
         }
 
         @OptIn(UnstableApi::class)
@@ -164,6 +183,11 @@ class PlaybackService : MediaSessionService() {
                 startOrTransitionListeningSession(current.exoPlayer, mediaItem)
             }
             applyTrackLoudnessNormalization(current, mediaItem, current.exoPlayer.currentTracks)
+
+            val songId = WidgetMediaHelper.extractSongId(mediaItem)
+            val isFav = songId != 0L && favoriteSongIds.contains(songId)
+            widgetLyricsSync?.onTrackChanged(WidgetMediaHelper.mediaItemToSong(mediaItem, isFavorite = isFav))
+            pushCurrentWidgetTrackState()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -186,6 +210,9 @@ class PlaybackService : MediaSessionService() {
             } else if (crossfadeSeconds > 0) {
                 ensureCrossfadeWatcher()
             }
+
+            widgetLyricsSync?.setIsPlaying(isPlaying)
+            pushCurrentWidgetTrackState()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -195,6 +222,14 @@ class PlaybackService : MediaSessionService() {
             }
             if (playbackState == Player.STATE_ENDED) {
                 flushAndPersistListeningSession()
+                widgetLyricsSync?.setIsPlaying(false)
+                pushCurrentWidgetTrackState()
+            } else if (playbackState == Player.STATE_IDLE && exo?.currentMediaItem == null) {
+                widgetLyricsSync?.onTrackChanged(null)
+                widgetSyncJob?.cancel()
+                widgetSyncJob = serviceScope.launch {
+                    MusicWidgetUpdater.clearToIdle(applicationContext)
+                }
             }
             if ((playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) &&
                 !isPromotingCrossfade
@@ -207,6 +242,13 @@ class PlaybackService : MediaSessionService() {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !isPromotingCrossfade) {
                 cancelCrossfade()
             }
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                val item = activeManaged?.exoPlayer?.currentMediaItem
+                val songId = WidgetMediaHelper.extractSongId(item)
+                val isFav = songId != 0L && favoriteSongIds.contains(songId)
+                widgetLyricsSync?.onTrackChanged(WidgetMediaHelper.mediaItemToSong(item, isFavorite = isFav))
+                pushCurrentWidgetTrackState()
+            }
         }
 
         override fun onPositionDiscontinuity(
@@ -218,6 +260,7 @@ class PlaybackService : MediaSessionService() {
                 (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
             ) {
                 cancelCrossfade()
+                widgetLyricsSync?.onSeekOrDiscontinuity()
             }
 
             if (reason == Player.DISCONTINUITY_REASON_SEEK &&
@@ -379,6 +422,8 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
+
+        initializeWidgetSync()
 
         mediaSession = MediaSession.Builder(this, player)
             .setCallback(object : MediaSession.Callback {
@@ -618,6 +663,15 @@ class PlaybackService : MediaSessionService() {
                     mediaItem = inExo.currentMediaItem,
                     initialListenedMs = promotedPlayedMs
                 )
+
+                val promotedItem = inExo.currentMediaItem
+                val promotedSongId = WidgetMediaHelper.extractSongId(promotedItem)
+                val promotedIsFav = promotedSongId != 0L && favoriteSongIds.contains(promotedSongId)
+                widgetLyricsSync?.onTrackChanged(
+                    WidgetMediaHelper.mediaItemToSong(promotedItem, isFavorite = promotedIsFav)
+                )
+                widgetLyricsSync?.setIsPlaying(inExo.isPlaying)
+                pushCurrentWidgetTrackState()
 
                 releaseManagedPlayer(outgoing)
                 isPromotingCrossfade = false
@@ -951,12 +1005,188 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    private fun initializeWidgetSync() {
+        appContainer?.lyricsRepository?.let { lyricsRepo ->
+            widgetLyricsSync = WidgetLyricsSync(
+                context = applicationContext,
+                scope = serviceScope,
+                lyricsRepository = lyricsRepo,
+                positionProvider = { activeManaged?.exoPlayer?.currentPosition ?: 0L },
+                durationProvider = { activeManaged?.exoPlayer?.duration ?: 0L }
+            )
+        }
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON -> widgetLyricsSync?.setScreenInteractive(true)
+                    Intent.ACTION_SCREEN_OFF -> widgetLyricsSync?.setScreenInteractive(false)
+                }
+            }
+        }
+        screenStateReceiver = receiver
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        widgetLyricsSync?.refreshInteractiveState()
+
+        serviceScope.launch {
+            MusicWidgetUpdater.refreshPlacedWidgetsCount(applicationContext)
+            MusicWidgetUpdater.hasPlacedWidgets.collectLatest { hasWidgets ->
+                widgetLyricsSync?.setHasPlacedWidgets(hasWidgets)
+                if (hasWidgets) {
+                    pushCurrentWidgetTrackState()
+                }
+            }
+        }
+
+        preferencesManager?.let { prefs ->
+            serviceScope.launch {
+                prefs.appearancePreferencesFlow
+                    .map { it.widgetTransparencyMode to it.widgetShowLyrics }
+                    .distinctUntilChanged()
+                    .collectLatest { (mode, showLyrics) ->
+                        latestWidgetPrefs = mode to showLyrics
+                        widgetLyricsSync?.setShowLyricsEnabled(showLyrics)
+                        MusicWidgetUpdater.syncPreferences(applicationContext, mode, showLyrics)
+                    }
+            }
+        }
+
+        appContainer?.database?.favoriteDao()?.let { favDao ->
+            serviceScope.launch {
+                favDao.getAllFavoriteSongIds().collectLatest { ids ->
+                    val nextSet = ids.toSet()
+                    if (favoriteSongIds != nextSet) {
+                        favoriteSongIds = nextSet
+                        if (activeManaged?.exoPlayer?.currentMediaItem != null) {
+                            pushCurrentWidgetTrackState()
+                        }
+                    }
+                }
+            }
+        }
+
+        spatialAudioController?.let { spatialCtrl ->
+            serviceScope.launch {
+                spatialCtrl.statusFlow
+                    .map { it.activeMode to it.activeBadgeLabel }
+                    .distinctUntilChanged()
+                    .collectLatest {
+                        if (activeManaged?.exoPlayer?.currentMediaItem != null) {
+                            pushCurrentWidgetTrackState()
+                        }
+                    }
+            }
+        }
+    }
+
+    private fun pushCurrentWidgetTrackState(forceNotPlaying: Boolean = false) {
+        val exo = activeManaged?.exoPlayer ?: return
+        val mediaItem = exo.currentMediaItem
+        if (mediaItem == null) {
+            widgetSyncJob?.cancel()
+            widgetSyncJob = serviceScope.launch {
+                MusicWidgetUpdater.clearToIdle(applicationContext)
+            }
+            return
+        }
+
+        val metadata = mediaItem.mediaMetadata
+        val title = metadata.title?.toString()?.trim().orEmpty()
+        if (title.isBlank()) return
+
+        val artist = metadata.artist?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+        val songId = WidgetMediaHelper.extractSongId(mediaItem)
+        val isFav = songId != 0L && favoriteSongIds.contains(songId)
+        val formatLabel = WidgetMediaHelper.resolveWidgetFormatLabel(
+            tracks = exo.currentTracks,
+            spatialStatus = spatialAudioController?.statusFlow?.value,
+            mediaItem = mediaItem
+        )
+        val extras = metadata.extras
+        val localArtPath = extras?.getString(EXTRA_RECAP_LOCAL_ARTWORK_PATH)
+            ?.takeIf { it.isNotBlank() }
+            ?: metadata.artworkUri?.takeIf { it.scheme == "file" }?.path
+
+        val snapshot = WidgetTrackSnapshot(
+            hasActiveTrack = true,
+            songId = songId,
+            title = title,
+            artist = artist,
+            isPlaying = if (forceNotPlaying) false else exo.isPlaying,
+            isFavorite = isFav,
+            formatLabel = formatLabel,
+            artworkUri = metadata.artworkUri,
+            localArtworkPath = localArtPath
+        )
+        val prefsPair = latestWidgetPrefs
+        widgetSyncJob?.cancel()
+        widgetSyncJob = serviceScope.launch {
+            MusicWidgetUpdater.syncTrackState(
+                context = applicationContext,
+                snapshot = snapshot,
+                transparencyMode = prefsPair?.first,
+                showLyricsEnabled = prefsPair?.second
+            )
+        }
+    }
+
     override fun onDestroy() {
         flushAndPersistListeningSession()
         stopCrossfadeWatcher()
         cancelCrossfade()
         loudnessJob?.cancel()
         releaseYearJob?.cancel()
+        widgetSyncJob?.cancel()
+        widgetLyricsSync?.destroy()
+        widgetLyricsSync = null
+        screenStateReceiver?.let { receiver ->
+            runCatching { unregisterReceiver(receiver) }
+            screenStateReceiver = null
+        }
+        val currentItem = activeManaged?.exoPlayer?.currentMediaItem
+        if (currentItem != null) {
+            val metadata = currentItem.mediaMetadata
+            val title = metadata.title?.toString()?.trim().orEmpty()
+            if (title.isNotBlank()) {
+                val songId = WidgetMediaHelper.extractSongId(currentItem)
+                val snapshot = WidgetTrackSnapshot(
+                    hasActiveTrack = true,
+                    songId = songId,
+                    title = title,
+                    artist = metadata.artist?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "Unknown Artist",
+                    isPlaying = false,
+                    isFavorite = songId != 0L && favoriteSongIds.contains(songId),
+                    formatLabel = WidgetMediaHelper.resolveWidgetFormatLabel(
+                        tracks = activeManaged?.exoPlayer?.currentTracks ?: Tracks.EMPTY,
+                        spatialStatus = spatialAudioController?.statusFlow?.value,
+                        mediaItem = currentItem
+                    ),
+                    artworkUri = metadata.artworkUri,
+                    localArtworkPath = metadata.extras?.getString(EXTRA_RECAP_LOCAL_ARTWORK_PATH)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: metadata.artworkUri?.takeIf { it.scheme == "file" }?.path
+                )
+                val appCtx = applicationContext
+                val prefsPair = latestWidgetPrefs
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    MusicWidgetUpdater.syncTrackState(
+                        context = appCtx,
+                        snapshot = snapshot,
+                        transparencyMode = prefsPair?.first,
+                        showLyricsEnabled = prefsPair?.second
+                    )
+                }
+            }
+        }
         cancelLoopMessage()
         serviceScope.cancel()
         activeManaged?.exoPlayer?.removeListener(activePlayerListener)

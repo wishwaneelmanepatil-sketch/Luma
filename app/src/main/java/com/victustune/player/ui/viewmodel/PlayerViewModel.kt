@@ -815,6 +815,14 @@ class PlayerViewModel(
         viewModelScope.launch { preferencesManager.setLyricsAlignment(alignment) }
     }
 
+    fun setWidgetTransparencyMode(mode: WidgetTransparencyMode) {
+        viewModelScope.launch { preferencesManager.setWidgetTransparencyMode(mode) }
+    }
+
+    fun setWidgetShowLyrics(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setWidgetShowLyrics(enabled) }
+    }
+
     fun setSpatialEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesManager.setSpatialEnabled(enabled) }
     }
