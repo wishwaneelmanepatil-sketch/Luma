@@ -2,7 +2,7 @@
 
 **Luma** (formerly *Victus Tune*) — a sleek, audiophile Android music player built with **Kotlin**, **Jetpack Compose**, **Media3**, and **crystal-clear Liquid Glass optics**.
 
-> Current release: **beta 0.5**
+> Current release: **stable release 1.0** (`v1.0`)
 
 ---
 
@@ -13,9 +13,13 @@
   - Unified clear Liquid Glass buttons, icon buttons, and chips across Home, Library, Search, Now Playing, and Settings.
   - Full-screen Now Playing sheet featuring a fluid, continuously swirling artwork color backdrop extracted from the active track's cover art.
 
-- **YouTube Music Streaming & Synced Lyrics**
+- **YouTube Music Streaming, Synced Lyrics & Shareable Lyric Cards**
   - Native InnerTube integration with automatic highest-bitrate stream selection (Opus / AAC) and NewPipe fallback.
   - Apple Music–inspired synced lyrics with bold typography, depth-of-field active-line focus, smooth vertical edge fade, and offline Room caching.
+  - Multi-line lyric selection mode & **Liquid Glass Lyric Card Studio** with 4 card styles, 9:16 Story & 1:1 Square high-res PNG rendering, direct sharing to Instagram Stories, Snapchat, system ShareSheet, or Gallery.
+
+- **Luma Recap & Listening Age**
+  - Continuous local listening session tracking with true release-year extraction, reminiscence-bump Listening Age estimation, animated 7-slide Liquid Glass Recap stories, and 1080×1920 share/save summary cards.
 
 - **Audiophile Sound Studio & Spatial Audio**
   - **Spatial Audio Engine**: Android 13+ Spatializer & multichannel support paired with a custom real-time 32-bit float Stereo Spatial DSP (`Off`, `Natural Stage`, `Studio Room`, `Wide Concert`, and `Custom`).

@@ -1461,4 +1461,85 @@ object VictusIcons {
             }.build()
             return _share!!
         }
+
+    private var _instagram: ImageVector? = null
+    val Instagram: ImageVector
+        get() {
+            if (_instagram != null) return _instagram!!
+            _instagram = ImageVector.Builder(
+                name = "Instagram",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2.0f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                // Rounded outer frame
+                moveTo(7f, 2f)
+                horizontalLineTo(17f)
+                curveTo(19.76f, 2f, 22f, 4.24f, 22f, 7f)
+                verticalLineTo(17f)
+                curveTo(22f, 19.76f, 19.76f, 22f, 17f, 22f)
+                horizontalLineTo(7f)
+                curveTo(4.24f, 22f, 2f, 19.76f, 2f, 17f)
+                verticalLineTo(7f)
+                curveTo(2f, 4.24f, 4.24f, 2f, 7f, 2f)
+                close()
+                // Camera lens ring
+                moveTo(16f, 12f)
+                arcTo(4f, 4f, 0f, isMoreThanHalf = true, isPositiveArc = true, 8f, 12f)
+                arcTo(4f, 4f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16f, 12f)
+                close()
+            }.path(fill = SolidColor(Color.White)) {
+                // Flash dot
+                moveTo(18.7f, 6.5f)
+                arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 16.3f, 6.5f)
+                arcTo(1.2f, 1.2f, 0f, isMoreThanHalf = true, isPositiveArc = true, 18.7f, 6.5f)
+                close()
+            }.build()
+            return _instagram!!
+        }
+
+    private var _snapchat: ImageVector? = null
+    val Snapchat: ImageVector
+        get() {
+            if (_snapchat != null) return _snapchat!!
+            _snapchat = ImageVector.Builder(
+                name = "Snapchat",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                moveTo(12f, 2.5f)
+                curveTo(8.7f, 2.5f, 6.5f, 4.9f, 6.5f, 8.3f)
+                verticalLineTo(10.6f)
+                curveTo(5.6f, 10.9f, 4.6f, 10.6f, 4.2f, 11.2f)
+                curveTo(3.8f, 11.8f, 4.7f, 12.6f, 5.7f, 12.9f)
+                curveTo(6.2f, 13.1f, 6.5f, 13.5f, 6.1f, 14.3f)
+                curveTo(5.3f, 15.8f, 3.8f, 16.8f, 2.5f, 17.2f)
+                curveTo(2.1f, 17.3f, 2.1f, 17.9f, 2.6f, 18.1f)
+                curveTo(4.0f, 18.6f, 5.2f, 18.7f, 5.9f, 19.3f)
+                curveTo(6.3f, 19.7f, 6.3f, 20.6f, 7.1f, 20.8f)
+                curveTo(8.1f, 21.0f, 8.9f, 20.2f, 10.1f, 20.5f)
+                curveTo(10.9f, 20.7f, 11.4f, 21.5f, 12f, 21.5f)
+                curveTo(12.6f, 21.5f, 13.1f, 20.7f, 13.9f, 20.5f)
+                curveTo(15.1f, 20.2f, 15.9f, 21.0f, 16.9f, 20.8f)
+                curveTo(17.7f, 20.6f, 17.7f, 19.7f, 18.1f, 19.3f)
+                curveTo(18.8f, 18.7f, 20.0f, 18.6f, 21.4f, 18.1f)
+                curveTo(21.9f, 17.9f, 21.9f, 17.3f, 21.5f, 17.2f)
+                curveTo(20.2f, 16.8f, 18.7f, 15.8f, 17.9f, 14.3f)
+                curveTo(17.5f, 13.5f, 17.8f, 13.1f, 18.3f, 12.9f)
+                curveTo(19.3f, 12.6f, 20.2f, 11.8f, 19.8f, 11.2f)
+                curveTo(19.4f, 10.6f, 18.4f, 10.9f, 17.5f, 10.6f)
+                verticalLineTo(8.3f)
+                curveTo(17.5f, 4.9f, 15.3f, 2.5f, 12f, 2.5f)
+                close()
+            }.build()
+            return _snapchat!!
+        }
 }

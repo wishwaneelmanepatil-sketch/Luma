@@ -27,8 +27,10 @@ android {
         applicationId = "com.victustune.liquid"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "beta 0.5"
+        versionCode = 6
+        versionName = "1.0"
+
+        buildConfigField("String", "META_APP_ID", "\"\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

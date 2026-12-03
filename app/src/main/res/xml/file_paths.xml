@@ -3,4 +3,7 @@
     <cache-path
         name="recap_shares"
         path="recap_shares/" />
+    <cache-path
+        name="shared_lyrics"
+        path="shared_lyrics/" />
 </paths>

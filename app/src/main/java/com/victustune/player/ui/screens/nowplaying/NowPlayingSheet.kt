@@ -1013,6 +1013,13 @@ fun NowPlayingSheet(
                 depthBlurEnabled = appearancePreferences.lyricsDepthBlurEnabled,
                 fontSizePreset = appearancePreferences.lyricsFontSize,
                 alignment = appearancePreferences.lyricsAlignment,
+                audioQualityBadge = playbackState.audioFormatInfo.compactBadgeText.takeIf {
+                    it.isNotBlank() && (
+                        playbackState.audioFormatInfo.isLossless ||
+                            playbackState.audioFormatInfo.isHiRes ||
+                            playbackState.audioFormatInfo.isDolbyAtmos
+                        )
+                },
                 onTogglePlayPause = onTogglePlayPause,
                 onSeek = onSeek,
                 onRetry = onRetryLyrics,

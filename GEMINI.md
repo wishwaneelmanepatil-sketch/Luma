@@ -1,7 +1,7 @@
 # GEMINI.md — Luma Architecture & Engineering Guide
 
 > **App Name:** Luma (formerly *Victus Tune Liquid*)
-> **Current Version:** `beta 0.5` (`versionCode = 5`)
+> **Current Version:** `1.0` (`versionCode = 6`)
 > **Repository:** `wishwaneelmanepatil-sketch/Luma` (`main`)
 > **Namespace / Application ID:** `namespace = "com.victustune.player"`, `applicationId = "com.victustune.liquid"` (debug suffix `.debug`)
 
@@ -58,6 +58,8 @@
 - `app/src/main/java/com/victustune/player/ui/screens/nowplaying/NowPlayingSheet.kt`
 - `app/src/main/java/com/victustune/player/ui/screens/nowplaying/LyricsOverlay.kt`
 - `app/src/main/java/com/victustune/player/ui/screens/nowplaying/QueueBottomSheet.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/lyrics/LyricCardStudioSheet.kt`
+- `app/src/main/java/com/victustune/player/ui/share/LyricCardRenderer.kt` · `SocialShareManager.kt`
 - `app/src/main/java/com/victustune/player/ui/screens/recap/LumaRecapScreen.kt`
 - `app/src/main/java/com/victustune/player/ui/screens/recap/LumaRecapSlides.kt`
 - `app/src/main/java/com/victustune/player/ui/screens/recap/RecapImageExporter.kt`
