@@ -3,7 +3,7 @@
 > **App Name:** Luma (formerly *Victus Tune Liquid*)
 > **Current Version:** `1.1` (`versionCode = 7`)
 > **Repository:** `wishwaneelmanepatil-sketch/Luma` (`main`)
-> **Namespace / Application ID:** `namespace = "com.victustune.player"`, `applicationId = "com.victustune.liquid"` (shared across release & debug for in-place updates)
+> **Namespace / Application ID:** `namespace = "com.victustune.player"`, `applicationId = "com.victustune.liquid"` (debug uses `.debug` suffix so it installs alongside release builds without uninstalling)
 
 ---
 
@@ -15,7 +15,7 @@
   - DataStore preferences name: `"victustune_settings"` (`PreferencesManager.kt`)
   - Crypto fallback key in `CryptoManager.kt`: `"VictusTuneStaticSecKeyFallback12"` (do not alter; used for stored cookie decryption)
 - **Icons & Logo:** `#1D222F` background (`res/drawable/ic_launcher_background.xml`), white emblem (`res/drawable-nodpi/ic_launcher_foreground.png`, `res/drawable-nodpi/ic_luma_logo.png`), and `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher*.png`.
-- **APK Distribution & In-Place Updates (Provide APK After Every Update):** After every code update, always build and provide the APK directly to the user in chat (`[Luma APK](/abs/path/to/apk)` on its own line). Prefer `./gradlew assembleRelease` (`app/build/outputs/apk/release/app-release.apk`) when `~/.android/luma-keystore.properties` is present; otherwise run `./gradlew assembleDebug` (`app/build/outputs/apk/debug/app-debug.apk`, which shares `applicationId = "com.victustune.liquid"` signed with `debug.keystore`).
+- **APK Distribution & In-Place Updates (Provide APK After Every Update):** After every code update, always build and provide the APK directly to the user in chat (`[Luma APK](/abs/path/to/apk)` on its own line). Prefer `./gradlew assembleRelease` (`app/build/outputs/apk/release/app-release.apk`, updating `com.victustune.liquid` in-place) when `~/.android/luma-keystore.properties` is present; otherwise run `./gradlew assembleDebug` (`app/build/outputs/apk/debug/app-debug.apk`, `com.victustune.liquid.debug`, which installs alongside the release app without requiring uninstall).
 - **Lint note:** `app/build.gradle.kts` disables `"NullSafeMutableLiveData"` inside `android.lint` to avoid an AGP 8.7.2 / Lifecycle Kotlin Analysis API crash during `lintVitalAnalyzeRelease`. Keep keystore paths/secrets out of git (`~/.android/luma-keystore.properties`).
 
 ---
