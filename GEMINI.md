@@ -11,22 +11,22 @@
 
 - **Keep existing internal identifiers intact** so user upgrades preserve Room playlists, offline downloads, settings, and YouTube Music sessions:
   - `applicationId`: `"com.victustune.liquid"` (`app/build.gradle.kts`)
-  - Room database name: `"victustune_database"` (`VictusTuneDatabase.kt`, currently **`version = 10`**)
+  - Room database name: `"victustune_database"` (`VictusTuneDatabase.kt`, currently **`version = 11`**)
   - DataStore preferences name: `"victustune_settings"` (`PreferencesManager.kt`)
   - Crypto fallback key in `CryptoManager.kt`: `"VictusTuneStaticSecKeyFallback12"` (do not alter; used for stored cookie decryption)
 - **Icons & Logo:** `#1D222F` background (`res/drawable/ic_launcher_background.xml`), white emblem (`res/drawable-nodpi/ic_launcher_foreground.png`, `res/drawable-nodpi/ic_luma_logo.png`), and `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher*.png`.
-- **APK Distribution & In-Place Updates:** When building or sharing an APK for the user to install on their device, always build the signed release APK (`./gradlew assembleRelease`, outputting `app/build/outputs/apk/release/app-release.apk` with `applicationId = "com.victustune.liquid"` signed via `~/.android/luma-keystore.properties`) instead of `assembleDebug` (which uses `.debug` and installs a second app).
+- **APK Distribution & In-Place Updates (Provide APK After Every Update):** After every code update, always build and provide the APK directly to the user in chat (`[Luma APK](/abs/path/to/apk)` on its own line). Always build the signed release APK (`./gradlew assembleRelease`, outputting `app/build/outputs/apk/release/app-release.apk` with `applicationId = "com.victustune.liquid"` signed via `~/.android/luma-keystore.properties`) instead of `assembleDebug` (which uses `.debug` and installs a second app).
 - **Lint note:** `app/build.gradle.kts` disables `"NullSafeMutableLiveData"` inside `android.lint` to avoid an AGP 8.7.2 / Lifecycle Kotlin Analysis API crash during `lintVitalAnalyzeRelease`. Keep keystore paths/secrets out of git (`~/.android/luma-keystore.properties`).
 
 ---
 
 ## 2. Core Architecture
 
-- **DI & Lifecycle (`VictusTuneApp.kt`):** Manual `AppContainer` singleton holding OkHttp, `InnerTubeClient`, `StreamResolver` (NewPipeExtractor + best-quality Opus/AAC selector), `AuthManager`, `VictusTuneDatabase`, `PreferencesManager`, `DownloadRepository`, `PlaylistDownloadManager`, `LyricsRepository`, `RecapRepository`, `SpatialAudioController`, `EqAudioController`, `LoudnessNormalizer`, and `MusicController`.
+- **DI & Lifecycle (`VictusTuneApp.kt`):** Manual `AppContainer` singleton holding OkHttp, `InnerTubeClient`, `StreamResolver` (NewPipeExtractor + best-quality Opus/AAC selector), `AuthManager`, `VictusTuneDatabase`, `PreferencesManager`, `DownloadRepository`, `PlaylistDownloadManager`, `PlaylistSyncRepository`, `LyricsRepository`, `RecapRepository`, `SpatialAudioController`, `EqAudioController`, `LoudnessNormalizer`, and `MusicController`.
 - **Navigation (`ui/screens/MainScreen.kt`):** Custom `SubScreen` sealed hierarchy (`Main`, `Search`, `Equalizer`, `Settings`, `Login`, `Recap`, `AlbumDetail`, `ArtistDetail`, `PlaylistDetail`, `DownloadedPlaylistDetail`, `FavoritesDetail`, `RemoteDetail`) managed with `backStack = remember { mutableStateListOf<SubScreen>() }`, `AnimatedContent`, and prioritized `BackHandler` stack (no `NavHost` used).
   - Full-screen destinations (`SubScreen.Settings`, `SubScreen.Login`, `SubScreen.Recap`) and `isNowPlayingExpanded` hide `FloatingMacDock` and `MiniPlayer` cleanly.
-- **Database Schema (`VictusTuneDatabase` v10):**
-  - Migrations: `MIGRATION_6_7` (`lyrics_cache`), `MIGRATION_7_8` (`downloaded_playlists`, `downloaded_playlist_tracks`, extended `downloaded_tracks`), `MIGRATION_8_9` (`listening_events`), `MIGRATION_9_10` (`listening_events.releaseYear`).
+- **Database Schema (`VictusTuneDatabase` v11):**
+  - Migrations: `MIGRATION_6_7` (`lyrics_cache`), `MIGRATION_7_8` (`downloaded_playlists`, `downloaded_playlist_tracks`, extended `downloaded_tracks`), `MIGRATION_8_9` (`listening_events`), `MIGRATION_9_10` (`listening_events.releaseYear`), `MIGRATION_10_11` (`playlists` sync columns, `playlist_songs.setVideoId`, `pending_playlist_mutations`).
   - Always bump version and write explicit non-destructive `Migration(x, y)` SQL when altering Room tables.
 - **Data Flows (`PlayerViewModel.kt`):** Exposes `StateFlow`s for library media, playback state & isolated `PlaybackProgressState`, Explore feed, Offline `DownloadedPlaylistSummary`, synced lyrics (`LyricsResult`), `SoundStudioSettings`, `SpatialAudioSettings`, `AppearancePreferences`, and `LumaRecapData` (including `ListeningAgeResult`).
 
@@ -82,6 +82,10 @@
 - `app/src/main/java/com/victustune/player/data/audio/EqPresets.kt` · `SpatialAudioConfig.kt`
 - `app/src/main/java/com/victustune/player/data/local/downloads/DownloadedPlaylistEntities.kt` · `DownloadedPlaylistDao.kt`
 - `app/src/main/java/com/victustune/player/data/download/PlaylistDownloadManager.kt` · `OfflineArtworkCache.kt` · `NetworkMonitor.kt`
+
+### YouTube Music Playlist Sync & Editing
+- `app/src/main/java/com/victustune/player/data/playlists/PendingPlaylistMutationEntity.kt` · `PendingPlaylistMutationDao.kt` · `PlaylistSyncRepository.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/library/PlaylistDetailScreen.kt` · `PlaylistManagementSheets.kt` · `PlaylistsScreen.kt`
 
 ---
 

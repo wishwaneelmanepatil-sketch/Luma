@@ -40,6 +40,7 @@ fun TrackItem(
     onToggleDownload: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
     onGoToArtist: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -217,6 +218,15 @@ fun TrackItem(
                         onClick = {
                             showMenu = false
                             onGoToArtist()
+                        }
+                    )
+                }
+                if (onRemoveFromPlaylist != null) {
+                    DropdownMenuItem(
+                        text = { Text("Remove from playlist", color = Color(0xFFFF6B6B)) },
+                        onClick = {
+                            showMenu = false
+                            onRemoveFromPlaylist()
                         }
                     )
                 }

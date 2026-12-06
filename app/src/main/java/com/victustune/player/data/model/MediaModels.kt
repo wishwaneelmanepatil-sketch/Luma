@@ -26,5 +26,22 @@ data class Playlist(
     val id: Long,
     val name: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val trackCount: Int = 0
-)
+    val trackCount: Int = 0,
+    val remotePlaylistId: String? = null,
+    val isSyncedWithYtm: Boolean = false,
+    val isEditable: Boolean = true,
+    val description: String? = null,
+    val privacyStatus: String = "PRIVATE",
+    val lastSyncedAt: Long? = null,
+    val syncStatus: String = "LOCAL_ONLY",
+    val thumbnailUrl: String? = null,
+    val author: String? = null
+) {
+    companion object {
+        const val SYNC_STATUS_SYNCED = "SYNCED"
+        const val SYNC_STATUS_PENDING = "PENDING"
+        const val SYNC_STATUS_SYNCING = "SYNCING"
+        const val SYNC_STATUS_ERROR = "ERROR"
+        const val SYNC_STATUS_LOCAL_ONLY = "LOCAL_ONLY"
+    }
+}

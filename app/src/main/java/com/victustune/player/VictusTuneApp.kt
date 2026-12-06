@@ -21,6 +21,7 @@ import com.victustune.player.data.remote.extractor.StreamResolver
 import com.victustune.player.data.remote.innertube.InnerTubeClient
 import com.victustune.player.data.repository.AudioRepository
 import com.victustune.player.data.lyrics.LyricsRepository
+import com.victustune.player.data.playlists.PlaylistSyncRepository
 import com.victustune.player.data.recap.RecapRepository
 import com.victustune.player.data.repository.PlaylistRepository
 import com.victustune.player.data.repository.StreamingRepository
@@ -92,6 +93,19 @@ class AppContainer(application: Application) {
             audioRepository,
             database.downloadedTrackDao(),
             database.savedTrackDao()
+        )
+    }
+
+    val playlistSyncRepository: PlaylistSyncRepository by lazy {
+        PlaylistSyncRepository(
+            playlistDao = database.playlistDao(),
+            savedTrackDao = database.savedTrackDao(),
+            syncedPlaylistDao = database.syncedPlaylistDao(),
+            mutationDao = database.pendingPlaylistMutationDao(),
+            innerTubeClient = innerTubeClient,
+            authManager = authManager,
+            networkMonitor = networkMonitor,
+            preferencesManager = preferencesManager
         )
     }
 

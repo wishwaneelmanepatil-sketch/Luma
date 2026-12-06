@@ -22,6 +22,9 @@ class AuthManager(
     @Volatile
     private var cachedSapisid: String? = null
 
+    @Volatile
+    private var cachedAuthUser: String = "0"
+
     private val _authState = MutableStateFlow<AuthState>(AuthState.LoggedOut)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
@@ -39,6 +42,7 @@ class AuthManager(
         if (!cookie.isNullOrEmpty() && !sapisid.isNullOrEmpty()) {
             cachedCookie = cookie
             cachedSapisid = sapisid
+            cachedAuthUser = prefs.getString(KEY_AUTH_USER, "0")?.takeIf { it.isNotBlank() } ?: "0"
 
             val name = prefs.getString(KEY_PROFILE_NAME, null)
             val handle = prefs.getString(KEY_PROFILE_HANDLE, "") ?: ""
@@ -59,13 +63,16 @@ class AuthManager(
 
     fun getSapisid(): String? = cachedSapisid
 
+    fun getAuthUser(): String = cachedAuthUser
+
     fun isLoggedIn(): Boolean = _authState.value is AuthState.LoggedIn
 
-    fun saveCredentials(cookieString: String): Boolean {
+    fun saveCredentials(cookieString: String, authUser: String = "0"): Boolean {
         val sapisid = extractSapisid(cookieString) ?: return false
 
         cachedCookie = cookieString
         cachedSapisid = sapisid
+        cachedAuthUser = authUser.ifBlank { "0" }
 
         val encryptedCookie = cryptoManager.encrypt(cookieString)
         val encryptedSapisid = cryptoManager.encrypt(sapisid)
@@ -73,6 +80,7 @@ class AuthManager(
         prefs.edit()
             .putString(KEY_ENCRYPTED_COOKIE, encryptedCookie)
             .putString(KEY_ENCRYPTED_SAPISID, encryptedSapisid)
+            .putString(KEY_AUTH_USER, cachedAuthUser)
             .apply()
 
         val existingName = prefs.getString(KEY_PROFILE_NAME, null)
@@ -106,6 +114,7 @@ class AuthManager(
     fun clearCredentials() {
         cachedCookie = null
         cachedSapisid = null
+        cachedAuthUser = "0"
 
         prefs.edit().clear().apply()
 
@@ -124,6 +133,7 @@ class AuthManager(
         private const val PREFS_NAME = "victustune_secure_auth"
         private const val KEY_ENCRYPTED_COOKIE = "enc_cookie"
         private const val KEY_ENCRYPTED_SAPISID = "enc_sapisid"
+        private const val KEY_AUTH_USER = "auth_user"
         private const val KEY_PROFILE_NAME = "profile_name"
         private const val KEY_PROFILE_HANDLE = "profile_handle"
         private const val KEY_PROFILE_AVATAR = "profile_avatar"

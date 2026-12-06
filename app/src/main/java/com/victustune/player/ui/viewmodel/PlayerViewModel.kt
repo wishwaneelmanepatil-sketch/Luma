@@ -22,6 +22,8 @@ import com.victustune.player.data.remote.innertube.SearchFilter
 import com.victustune.player.data.repository.AudioRepository
 import com.victustune.player.data.lyrics.LyricsRepository
 import com.victustune.player.data.lyrics.LyricsResult
+import com.victustune.player.data.playlists.AddTrackOutcome
+import com.victustune.player.data.playlists.PlaylistSyncRepository
 import com.victustune.player.data.recap.LumaRecapData
 import com.victustune.player.data.recap.RecapRepository
 import com.victustune.player.data.recap.RecapTimeframe
@@ -69,9 +71,17 @@ sealed class ExportTarget(val displayName: String) {
     data class CustomList(val name: String, val songs: List<Song>) : ExportTarget(name)
 }
 
+data class ActionSnackbarRequest(
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+    val onDismissed: (() -> Unit)? = null
+)
+
 class PlayerViewModel(
     private val audioRepository: AudioRepository,
     private val playlistRepository: PlaylistRepository,
+    private val playlistSyncRepository: PlaylistSyncRepository,
     private val streamingRepository: StreamingRepository,
     private val lyricsRepository: LyricsRepository,
     private val musicController: MusicController,
@@ -115,8 +125,11 @@ class PlayerViewModel(
     private val _importDialogState = MutableStateFlow<ImportDialogState>(ImportDialogState.Idle)
     val importDialogState: StateFlow<ImportDialogState> = _importDialogState.asStateFlow()
 
-    private val _transferMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _transferMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val transferMessage: SharedFlow<String> = _transferMessage.asSharedFlow()
+
+    private val _actionSnackbar = MutableSharedFlow<ActionSnackbarRequest>(extraBufferCapacity = 8)
+    val actionSnackbar: SharedFlow<ActionSnackbarRequest> = _actionSnackbar.asSharedFlow()
 
     fun emitMessage(message: String) {
         _transferMessage.tryEmit(message)
@@ -198,6 +211,9 @@ class PlayerViewModel(
     val playlists: StateFlow<List<Playlist>> = playlistRepository.getPlaylists()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
+    val playlistSongIdsMap: StateFlow<Map<Long, Set<Long>>> = playlistRepository.observeAllPlaylistSongIds()
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+
     val favoriteSongs: StateFlow<List<Song>> = playlistRepository.getFavoriteSongs()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
@@ -267,7 +283,22 @@ class PlayerViewModel(
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     private val _isSyncingPlaylists = MutableStateFlow(false)
-    val isSyncingPlaylists: StateFlow<Boolean> = _isSyncingPlaylists.asStateFlow()
+    val isSyncingPlaylists: StateFlow<Boolean> = combine(
+        _isSyncingPlaylists,
+        playlistSyncRepository.isSyncing
+    ) { local, repo -> local || repo }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val syncingPlaylistIds: StateFlow<Set<Long>> = playlistSyncRepository.syncingPlaylistIds
+
+    val pendingPlaylistMutationCount: StateFlow<Int> = playlistSyncRepository.pendingMutationCount
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    val autoSyncPlaylists: StateFlow<Boolean> = preferencesManager.autoSyncPlaylistsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    val lastPlaylistSyncAt: StateFlow<Long> = preferencesManager.lastPlaylistSyncAtFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     private val _lyricsState = MutableStateFlow<LyricsResult>(LyricsResult.Idle)
     val lyricsState: StateFlow<LyricsResult> = _lyricsState.asStateFlow()
@@ -311,8 +342,17 @@ class PlayerViewModel(
         // Validate YouTube Music session on startup if logged in
         viewModelScope.launch {
             if (streamingRepository.authManager.isLoggedIn()) {
-                streamingRepository.validateSession()
-                streamingRepository.syncUserPlaylists()
+                val valid = streamingRepository.validateSession()
+                if (valid && preferencesManager.autoSyncPlaylistsFlow.first()) {
+                    playlistSyncRepository.syncAccountPlaylists(force = false)
+                }
+            }
+        }
+
+        // Forward playlist sync messages to UI snackbar host
+        viewModelScope.launch {
+            playlistSyncRepository.syncMessages.collect { msg ->
+                _transferMessage.tryEmit(msg)
             }
         }
     }
@@ -321,26 +361,36 @@ class PlayerViewModel(
         viewModelScope.launch {
             _isSyncingPlaylists.value = true
             try {
-                streamingRepository.handleLoginSuccess(cookieString)
+                val saved = streamingRepository.handleLoginSuccess(cookieString)
+                if (saved) {
+                    playlistSyncRepository.syncAccountPlaylists(force = true)
+                }
             } finally {
                 _isSyncingPlaylists.value = false
             }
         }
     }
 
-    fun syncPlaylists() {
+    fun syncPlaylists(force: Boolean = true) {
         viewModelScope.launch {
             _isSyncingPlaylists.value = true
             try {
-                streamingRepository.syncUserPlaylists()
+                playlistSyncRepository.syncAccountPlaylists(force = force)
             } finally {
                 _isSyncingPlaylists.value = false
             }
+        }
+    }
+
+    fun setAutoSyncPlaylists(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setAutoSyncPlaylists(enabled)
         }
     }
 
     fun signOut() {
         viewModelScope.launch {
+            playlistSyncRepository.clearAccountSyncDataOnSignOut()
             streamingRepository.signOut()
         }
     }
@@ -449,39 +499,155 @@ class PlayerViewModel(
         }
     }
 
-    fun createPlaylist(name: String) {
+    fun observePlaylist(playlistId: Long): Flow<Playlist?> {
+        return playlistRepository.observePlaylist(playlistId)
+    }
+
+    fun createPlaylist(
+        name: String,
+        description: String = "",
+        privacyStatus: PlaylistPrivacy = PlaylistPrivacy.PRIVATE,
+        syncToYtm: Boolean = true,
+        initialSong: Song? = null
+    ) {
         viewModelScope.launch {
-            playlistRepository.createPlaylist(name)
+            playlistSyncRepository.createPlaylist(
+                title = name,
+                description = description,
+                privacyStatus = privacyStatus,
+                syncToYtm = syncToYtm,
+                initialSong = initialSong
+            )
         }
     }
 
     fun renamePlaylist(id: Long, newName: String) {
         viewModelScope.launch {
-            playlistRepository.renamePlaylist(id, newName)
+            val existing = playlists.value.find { it.id == id }
+            playlistSyncRepository.updatePlaylistMetadata(
+                playlistId = id,
+                title = newName,
+                description = existing?.description,
+                privacyStatus = PlaylistPrivacy.fromString(existing?.privacyStatus)
+            )
         }
     }
 
-    fun deletePlaylist(id: Long) {
+    fun updatePlaylistMetadata(
+        playlistId: Long,
+        title: String,
+        description: String?,
+        privacyStatus: PlaylistPrivacy
+    ) {
         viewModelScope.launch {
-            playlistRepository.deletePlaylist(id)
+            playlistSyncRepository.updatePlaylistMetadata(
+                playlistId = playlistId,
+                title = title,
+                description = description,
+                privacyStatus = privacyStatus
+            )
+        }
+    }
+
+    fun deletePlaylist(id: Long, deleteFromYtm: Boolean = true) {
+        viewModelScope.launch {
+            playlistSyncRepository.deletePlaylist(id, deleteFromYtm)
+        }
+    }
+
+    fun promoteLocalPlaylistToYtm(
+        playlistId: Long,
+        privacyStatus: PlaylistPrivacy = PlaylistPrivacy.PRIVATE
+    ) {
+        viewModelScope.launch {
+            playlistSyncRepository.promoteLocalPlaylistToYtm(playlistId, privacyStatus)
         }
     }
 
     fun addSongToPlaylist(playlistId: Long, songId: Long) {
         viewModelScope.launch {
-            playlistRepository.addSongToPlaylist(playlistId, songId)
+            val found = songs.value.find { it.id == songId }
+                ?: downloadedSongs.value.find { it.id == songId }
+            if (found != null) {
+                playlistSyncRepository.addTrackToPlaylist(playlistId, found)
+            } else {
+                playlistRepository.addSongToPlaylist(playlistId, songId)
+            }
         }
     }
 
-    fun addSongToPlaylist(playlistId: Long, song: Song) {
+    fun addSongToPlaylist(
+        playlistId: Long,
+        song: Song,
+        onLocalBlocked: ((Song, String) -> Unit)? = null
+    ) {
         viewModelScope.launch {
-            playlistRepository.addSongToPlaylist(playlistId, song)
+            when (val outcome = playlistSyncRepository.addTrackToPlaylist(playlistId, song)) {
+                is AddTrackOutcome.LocalFileBlockedForYtm -> {
+                    onLocalBlocked?.invoke(outcome.song, outcome.playlistName)
+                }
+                else -> Unit
+            }
         }
     }
 
     fun removeSongFromPlaylist(playlistId: Long, songId: Long) {
         viewModelScope.launch {
             playlistRepository.removeSongFromPlaylist(playlistId, songId)
+        }
+    }
+
+    fun removeSongFromPlaylistWithUndo(playlistId: Long, song: Song) {
+        viewModelScope.launch {
+            val token = playlistSyncRepository.removeTrackOptimistically(playlistId, song) ?: return@launch
+            _actionSnackbar.tryEmit(
+                ActionSnackbarRequest(
+                    message = "Removed \"${song.title}\"",
+                    actionLabel = "Undo",
+                    onAction = {
+                        viewModelScope.launch {
+                            playlistSyncRepository.undoRemoveTrack(token)
+                        }
+                    },
+                    onDismissed = {
+                        viewModelScope.launch {
+                            playlistSyncRepository.finalizeRemoteTrackRemoval(token)
+                        }
+                    }
+                )
+            )
+        }
+    }
+
+    fun reorderPlaylistTrack(
+        playlistId: Long,
+        orderedSongs: List<Song>,
+        movedSong: Song,
+        toIndex: Int
+    ) {
+        viewModelScope.launch {
+            playlistSyncRepository.reorderTrack(playlistId, orderedSongs, movedSong, toIndex)
+        }
+    }
+
+    fun syncSinglePlaylist(playlistId: Long) {
+        viewModelScope.launch {
+            playlistSyncRepository.syncSinglePlaylist(playlistId)
+        }
+    }
+
+    fun retryPlaylistSync(playlistId: Long) {
+        viewModelScope.launch {
+            playlistSyncRepository.retryPlaylistSync(playlistId)
+        }
+    }
+
+    suspend fun searchSongsForPlaylistPicker(query: String): List<RemoteTrack> {
+        if (query.isBlank()) return emptyList()
+        return try {
+            streamingRepository.search(query.trim(), SearchFilter.SONGS).tracks
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -993,6 +1159,7 @@ class PlayerViewModel(
                 return PlayerViewModel(
                     audioRepository = container.audioRepository,
                     playlistRepository = container.playlistRepository,
+                    playlistSyncRepository = container.playlistSyncRepository,
                     streamingRepository = container.streamingRepository,
                     lyricsRepository = container.lyricsRepository,
                     musicController = container.musicController,

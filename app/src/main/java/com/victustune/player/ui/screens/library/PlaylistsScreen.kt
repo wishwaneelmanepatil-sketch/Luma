@@ -39,6 +39,7 @@ import com.victustune.player.data.local.downloads.DownloadedPlaylistEntity
 import com.victustune.player.data.local.downloads.DownloadedPlaylistSummary
 import com.victustune.player.data.model.AuthState
 import com.victustune.player.data.model.Playlist
+import com.victustune.player.data.model.PlaylistPrivacy
 import com.victustune.player.data.model.RemotePlaylist
 import com.victustune.player.data.model.Song
 import com.victustune.player.data.remote.innertube.ThumbnailUtils
@@ -63,6 +64,12 @@ fun PlaylistsScreen(
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Long, String) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
+    onCreatePlaylistWithOptions: ((title: String, description: String, privacy: PlaylistPrivacy, syncToYtm: Boolean) -> Unit)? = null,
+    onUpdatePlaylistMetadata: ((playlistId: Long, title: String, description: String?, privacy: PlaylistPrivacy) -> Unit)? = null,
+    onDeletePlaylistWithOptions: ((playlistId: Long, deleteFromYtm: Boolean) -> Unit)? = null,
+    onPromoteLocalPlaylistToYtm: ((Long) -> Unit)? = null,
+    onRetryPlaylistSync: ((Long) -> Unit)? = null,
+    pendingMutationCount: Int = 0,
     syncedPlaylists: List<RemotePlaylist> = emptyList(),
     authState: AuthState = AuthState.LoggedOut,
     isSyncingPlaylists: Boolean = false,
@@ -91,17 +98,24 @@ fun PlaylistsScreen(
     modifier: Modifier = Modifier
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
-    var renameTargetPlaylist by remember { mutableStateOf<Playlist?>(null) }
+    var editTargetPlaylist by remember { mutableStateOf<Playlist?>(null) }
+    var deleteConfirmPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var deleteConfirmDownloadedPlaylist by remember { mutableStateOf<DownloadedPlaylistSummary?>(null) }
-    var playlistNameInput by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(PlaylistFilter.ALL) }
+
+    val localPlaylists = remember(playlists) { playlists.filter { !it.isSyncedWithYtm } }
+    val ytmRoomPlaylists = remember(playlists) { playlists.filter { it.isSyncedWithYtm } }
+    val isSignedIn = authState is AuthState.LoggedIn
 
     // Close dialogs on back press before navigating away
     BackHandler(enabled = showCreateDialog) {
         showCreateDialog = false
     }
-    BackHandler(enabled = renameTargetPlaylist != null) {
-        renameTargetPlaylist = null
+    BackHandler(enabled = editTargetPlaylist != null) {
+        editTargetPlaylist = null
+    }
+    BackHandler(enabled = deleteConfirmPlaylist != null) {
+        deleteConfirmPlaylist = null
     }
     BackHandler(enabled = deleteConfirmDownloadedPlaylist != null) {
         deleteConfirmDownloadedPlaylist = null
@@ -120,7 +134,10 @@ fun PlaylistsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val totalCount = playlists.size + (if (authState is AuthState.LoggedIn) syncedPlaylists.size else 0) + 1
+            val ytmCount = if (isSignedIn) {
+                if (ytmRoomPlaylists.isNotEmpty()) ytmRoomPlaylists.size else syncedPlaylists.size
+            } else 0
+            val totalCount = localPlaylists.size + ytmCount + 1
             Text(
                 text = "$totalCount playlists",
                 style = MaterialTheme.typography.titleMedium,
@@ -167,10 +184,7 @@ fun PlaylistsScreen(
                 )
 
                 LiquidGlassButton(
-                    onClick = {
-                        playlistNameInput = ""
-                        showCreateDialog = true
-                    },
+                    onClick = { showCreateDialog = true },
                     text = "New",
                     leadingIcon = Icons.Default.Add,
                     isPrimary = true,
@@ -239,6 +253,43 @@ fun PlaylistsScreen(
                             tint = Color(0xFFFF5252),
                             modifier = Modifier.size(16.dp)
                         )
+                    }
+                }
+            }
+
+            // Pending Sync Banner when offline mutations are queued
+            if (pendingMutationCount > 0) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0x2606B6D4))
+                            .clickable(enabled = isOnline && isSignedIn && !isSyncingPlaylists) {
+                                onSyncPlaylists()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = VictusIcons.Sync,
+                                contentDescription = null,
+                                tint = VividCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "$pendingMutationCount playlist change${if (pendingMutationCount == 1) "" else "s"} queued — ${if (isOnline) "tap to sync now" else "will sync when online"}",
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -513,7 +564,7 @@ fun PlaylistsScreen(
             // Local Custom Playlists
             if (selectedFilter == PlaylistFilter.ALL || selectedFilter == PlaylistFilter.LOCAL) {
                 items(
-                    items = playlists,
+                    items = localPlaylists,
                     key = { "local_${it.id}" },
                     contentType = { "local_playlist" }
                 ) { playlist ->
@@ -550,11 +601,13 @@ fun PlaylistsScreen(
                                 text = playlist.name,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = TextPrimary
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Local Playlist",
+                                text = "Local Only • ${playlist.trackCount} tracks",
                                 fontSize = 12.sp,
                                 color = TextSecondary
                             )
@@ -592,12 +645,20 @@ fun PlaylistsScreen(
                                         }
                                     }
                                 )
+                                if (isSignedIn && onPromoteLocalPlaylistToYtm != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Sync to YT Music", color = VividCyan) },
+                                        onClick = {
+                                            showMenu = false
+                                            onPromoteLocalPlaylistToYtm(playlist.id)
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
-                                    text = { Text("Rename", color = TextPrimary) },
+                                    text = { Text("Edit / Rename", color = TextPrimary) },
                                     onClick = {
                                         showMenu = false
-                                        playlistNameInput = playlist.name
-                                        renameTargetPlaylist = playlist
+                                        editTargetPlaylist = playlist
                                     }
                                 )
                                 DropdownMenuItem(
@@ -611,7 +672,7 @@ fun PlaylistsScreen(
                                     text = { Text("Delete", color = Color(0xFFEF4444)) },
                                     onClick = {
                                         showMenu = false
-                                        onDeletePlaylist(playlist.id)
+                                        deleteConfirmPlaylist = playlist
                                     }
                                 )
                             }
@@ -649,7 +710,7 @@ fun PlaylistsScreen(
                                         )
                                     }
                                     Text(
-                                        text = "Sign in to play your personal YouTube Music playlists and liked songs directly in Luma.",
+                                        text = "Sign in to edit, create, and sync your personal YouTube Music playlists and liked songs directly in Luma.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -661,6 +722,203 @@ fun PlaylistsScreen(
                                         useLiveBackdrop = false,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+                            }
+                        }
+                    }
+                    ytmRoomPlaylists.isNotEmpty() -> {
+                        item {
+                            Text(
+                                text = "YouTube Music Playlists",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = VividCyan,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                            )
+                        }
+
+                        items(
+                            items = ytmRoomPlaylists,
+                            key = { "yt_room_${it.id}" },
+                            contentType = { "yt_room_playlist" }
+                        ) { ytmPlaylist ->
+                            val isLikedMusic = ytmPlaylist.remotePlaylistId == "LM" || ytmPlaylist.remotePlaylistId == "VLLM"
+                            val dlKey = ytmPlaylist.remotePlaylistId?.let { rid ->
+                                if (rid == "LM") "VLLM" else "VL$rid"
+                            } ?: "local_${ytmPlaylist.id}"
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(DarkSurfaceVariant.copy(alpha = 0.5f))
+                                    .clickable { onPlaylistClick(ytmPlaylist) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isLikedMusic) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF831843), NeonPink)
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                } else if (!ytmPlaylist.thumbnailUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = com.victustune.player.data.coil.rememberThumbnailRequest(ytmPlaylist.thumbnailUrl, sizePx = 144),
+                                        contentDescription = ytmPlaylist.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(DarkSurface)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(VividCyan.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = VictusIcons.QueueMusic,
+                                            contentDescription = null,
+                                            tint = VividCyan,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(14.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = ytmPlaylist.name,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        val badgeTint = when (ytmPlaylist.syncStatus) {
+                                            Playlist.SYNC_STATUS_PENDING -> Color(0xFFFBBF24)
+                                            Playlist.SYNC_STATUS_ERROR -> Color(0xFFFF6B6B)
+                                            Playlist.SYNC_STATUS_SYNCING -> VividCyan
+                                            else -> Color(0xFF10B981)
+                                        }
+                                        Icon(
+                                            imageVector = when (ytmPlaylist.syncStatus) {
+                                                Playlist.SYNC_STATUS_PENDING -> VictusIcons.CloudOff
+                                                Playlist.SYNC_STATUS_ERROR -> Icons.Default.Warning
+                                                else -> VictusIcons.CloudDone
+                                            },
+                                            contentDescription = ytmPlaylist.syncStatus,
+                                            tint = badgeTint,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    val metaSub = buildString {
+                                        append(if (isLikedMusic) "Auto Playlist" else (ytmPlaylist.author ?: "YouTube Music"))
+                                        if (ytmPlaylist.trackCount > 0) {
+                                            append(" • ${ytmPlaylist.trackCount} tracks")
+                                        }
+                                        if (ytmPlaylist.syncStatus == Playlist.SYNC_STATUS_PENDING) {
+                                            append(" • Pending Sync")
+                                        }
+                                    }
+                                    Text(
+                                        text = metaSub,
+                                        fontSize = 12.sp,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                var showRemoteMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { showRemoteMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreVert,
+                                            contentDescription = "Playlist options",
+                                            tint = TextSecondary
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showRemoteMenu,
+                                        onDismissRequest = { showRemoteMenu = false },
+                                        modifier = Modifier.background(DarkSurfaceVariant)
+                                    ) {
+                                        val isRemoteDownloaded = dlKey in downloadedPlaylistIds
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (isRemoteDownloaded) "Saved Offline ✓" else "Download Playlist",
+                                                    color = if (isRemoteDownloaded) Color(0xFF10B981) else TextPrimary
+                                                )
+                                            },
+                                            onClick = {
+                                                showRemoteMenu = false
+                                                if (isRemoteDownloaded) {
+                                                    onOpenDownloadedPlaylist(dlKey)
+                                                } else {
+                                                    onDownloadLocalPlaylist(ytmPlaylist)
+                                                }
+                                            }
+                                        )
+                                        if (onRetryPlaylistSync != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Sync Now", color = VividCyan) },
+                                                onClick = {
+                                                    showRemoteMenu = false
+                                                    onRetryPlaylistSync(ytmPlaylist.id)
+                                                }
+                                            )
+                                        }
+                                        if (ytmPlaylist.isEditable) {
+                                            DropdownMenuItem(
+                                                text = { Text("Edit Details", color = TextPrimary) },
+                                                onClick = {
+                                                    showRemoteMenu = false
+                                                    editTargetPlaylist = ytmPlaylist
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Export Playlist", color = VividCyan) },
+                                            onClick = {
+                                                showRemoteMenu = false
+                                                onExportLocalPlaylist(ytmPlaylist)
+                                            }
+                                        )
+                                        if (ytmPlaylist.isEditable) {
+                                            DropdownMenuItem(
+                                                text = { Text("Delete", color = Color(0xFFEF4444)) },
+                                                onClick = {
+                                                    showRemoteMenu = false
+                                                    deleteConfirmPlaylist = ytmPlaylist
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -819,100 +1077,53 @@ fun PlaylistsScreen(
 
     // Create Playlist Dialog
     if (showCreateDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            title = { Text("Create New Playlist", color = TextPrimary) },
-            text = {
-                OutlinedTextField(
-                    value = playlistNameInput,
-                    onValueChange = { playlistNameInput = it },
-                    placeholder = { Text("Playlist name", color = TextTertiary) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedBorderColor = ElectricPurple,
-                        unfocusedBorderColor = DarkSurfaceBorder
-                    )
-                )
-            },
-            confirmButton = {
-                LiquidGlassButton(
-                    onClick = {
-                        if (playlistNameInput.isNotBlank()) {
-                            onCreatePlaylist(playlistNameInput.trim())
-                            showCreateDialog = false
-                        }
-                    },
-                    text = "Create",
-                    isPrimary = true,
-                    accentColor = ElectricPurple,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    minHeight = 36.dp,
-                    useLiveBackdrop = false
-                )
-            },
-            dismissButton = {
-                LiquidGlassButton(
-                    onClick = { showCreateDialog = false },
-                    text = "Cancel",
-                    textColor = TextSecondary,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    minHeight = 36.dp,
-                    useLiveBackdrop = false
-                )
-            },
-            containerColor = DarkSurface
+        CreatePlaylistDialog(
+            isSignedIn = isSignedIn,
+            onDismiss = { showCreateDialog = false },
+            onCreate = { title, desc, privacy, syncToYtm ->
+                showCreateDialog = false
+                if (onCreatePlaylistWithOptions != null) {
+                    onCreatePlaylistWithOptions(title, desc, privacy, syncToYtm)
+                } else {
+                    onCreatePlaylist(title)
+                }
+            }
         )
     }
 
-    // Rename Playlist Dialog
-    if (renameTargetPlaylist != null) {
-        AlertDialog(
-            onDismissRequest = { renameTargetPlaylist = null },
-            title = { Text("Rename Playlist", color = TextPrimary) },
-            text = {
-                OutlinedTextField(
-                    value = playlistNameInput,
-                    onValueChange = { playlistNameInput = it },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        focusedBorderColor = ElectricPurple,
-                        unfocusedBorderColor = DarkSurfaceBorder
-                    )
-                )
+    // Edit / Rename Playlist Dialog
+    editTargetPlaylist?.let { target ->
+        EditPlaylistDialog(
+            playlist = target,
+            onDismiss = { editTargetPlaylist = null },
+            onSave = { title, desc, privacy ->
+                editTargetPlaylist = null
+                if (onUpdatePlaylistMetadata != null) {
+                    onUpdatePlaylistMetadata(target.id, title, desc.ifEmpty { null }, privacy)
+                } else {
+                    onRenamePlaylist(target.id, title)
+                }
             },
-            confirmButton = {
-                LiquidGlassButton(
-                    onClick = {
-                        renameTargetPlaylist?.let { pl ->
-                            if (playlistNameInput.isNotBlank()) {
-                                onRenamePlaylist(pl.id, playlistNameInput.trim())
-                            }
-                        }
-                        renameTargetPlaylist = null
-                    },
-                    text = "Save",
-                    isPrimary = true,
-                    accentColor = ElectricPurple,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    minHeight = 36.dp,
-                    useLiveBackdrop = false
-                )
-            },
-            dismissButton = {
-                LiquidGlassButton(
-                    onClick = { renameTargetPlaylist = null },
-                    text = "Cancel",
-                    textColor = TextSecondary,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    minHeight = 36.dp,
-                    useLiveBackdrop = false
-                )
-            },
-            containerColor = DarkSurface
+            onRequestDelete = {
+                editTargetPlaylist = null
+                deleteConfirmPlaylist = target
+            }
+        )
+    }
+
+    // Delete Playlist Confirmation Dialog
+    deleteConfirmPlaylist?.let { target ->
+        DeletePlaylistConfirmDialog(
+            playlist = target,
+            onDismiss = { deleteConfirmPlaylist = null },
+            onConfirmDelete = { deleteFromYtm ->
+                deleteConfirmPlaylist = null
+                if (onDeletePlaylistWithOptions != null) {
+                    onDeletePlaylistWithOptions(target.id, deleteFromYtm)
+                } else {
+                    onDeletePlaylist(target.id)
+                }
+            }
         )
     }
 

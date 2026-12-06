@@ -3,8 +3,10 @@ package com.victustune.player.ui.screens.explore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,10 +15,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +51,7 @@ fun ExploreScreen(
     onAlbumClick: (RemoteAlbum) -> Unit,
     onArtistClick: (RemoteArtist) -> Unit,
     onPlaylistClick: (RemotePlaylist) -> Unit,
+    onAddTrackToPlaylist: ((RemoteTrack) -> Unit)? = null,
     recapPreviewMinutes: Int = 0,
     recapTotalEventsCount: Int = 0,
     recapListeningAge: Int? = null,
@@ -135,7 +143,8 @@ fun ExploreScreen(
                             onTrackClick = onTrackClick,
                             onAlbumClick = onAlbumClick,
                             onArtistClick = onArtistClick,
-                            onPlaylistClick = onPlaylistClick
+                            onPlaylistClick = onPlaylistClick,
+                            onAddTrackToPlaylist = onAddTrackToPlaylist
                         )
                     }
                 }
@@ -151,6 +160,7 @@ fun ExploreSectionRow(
     onAlbumClick: (RemoteAlbum) -> Unit,
     onArtistClick: (RemoteArtist) -> Unit,
     onPlaylistClick: (RemotePlaylist) -> Unit,
+    onAddTrackToPlaylist: ((RemoteTrack) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -187,7 +197,8 @@ fun ExploreSectionRow(
                 ) { _, track ->
                     RemoteTrackCard(
                         track = track,
-                        onClick = { onTrackClick(track) }
+                        onClick = { onTrackClick(track) },
+                        onAddToPlaylist = onAddTrackToPlaylist?.let { cb -> { cb(track) } }
                     )
                 }
             }
@@ -252,17 +263,24 @@ fun ExploreSectionRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RemoteTrackCard(
     track: RemoteTrack,
     onClick: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var showMenu by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .width(140.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { if (onAddToPlaylist != null) showMenu = true }
+            )
     ) {
         Box(
             modifier = Modifier
@@ -276,6 +294,49 @@ fun RemoteTrackCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (onAddToPlaylist != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable { showMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Track options",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false },
+                        modifier = Modifier.background(DarkSurfaceVariant)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Play", color = TextPrimary) },
+                            onClick = {
+                                showMenu = false
+                                onClick()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to Playlist", color = VividCyan) },
+                            onClick = {
+                                showMenu = false
+                                onAddToPlaylist()
+                            }
+                        )
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

@@ -8,12 +8,24 @@ import androidx.room.PrimaryKey
 import com.victustune.player.data.model.Song
 import com.victustune.player.data.model.TrackSource
 
-@Entity(tableName = "playlists")
+@Entity(
+    tableName = "playlists",
+    indices = [Index("remotePlaylistId")]
+)
 data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val name: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val remotePlaylistId: String? = null,
+    val isSyncedWithYtm: Boolean = false,
+    val isEditable: Boolean = true,
+    val description: String? = null,
+    val privacyStatus: String = "PRIVATE",
+    val lastSyncedAt: Long? = null,
+    val syncStatus: String = "LOCAL_ONLY", // SYNCED, PENDING, SYNCING, ERROR, LOCAL_ONLY
+    val thumbnailUrl: String? = null,
+    val author: String? = null
 )
 
 @Entity(
@@ -25,7 +37,8 @@ data class PlaylistSongCrossRef(
     val playlistId: Long,
     val songId: Long,
     val orderIndex: Int = 0,
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    val setVideoId: String? = null
 )
 
 @Entity(tableName = "favorites")

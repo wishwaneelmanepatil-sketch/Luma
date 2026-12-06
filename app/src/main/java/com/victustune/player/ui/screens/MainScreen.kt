@@ -107,6 +107,7 @@ fun MainScreen(
     val albums by viewModel.albums.collectAsStateWithLifecycle()
     val artists by viewModel.artists.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistSongIdsMap by viewModel.playlistSongIdsMap.collectAsStateWithLifecycle()
     val favoriteSongs by viewModel.favoriteSongs.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
@@ -130,6 +131,10 @@ fun MainScreen(
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val syncedPlaylists by viewModel.syncedPlaylists.collectAsStateWithLifecycle()
     val isSyncingPlaylists by viewModel.isSyncingPlaylists.collectAsStateWithLifecycle()
+    val syncingPlaylistIds by viewModel.syncingPlaylistIds.collectAsStateWithLifecycle()
+    val pendingPlaylistMutationCount by viewModel.pendingPlaylistMutationCount.collectAsStateWithLifecycle()
+    val autoSyncPlaylists by viewModel.autoSyncPlaylists.collectAsStateWithLifecycle()
+    val lastPlaylistSyncAt by viewModel.lastPlaylistSyncAt.collectAsStateWithLifecycle()
 
     val downloadedSongs by viewModel.downloadedSongs.collectAsStateWithLifecycle()
     val filteredDownloadedSongs by viewModel.filteredDownloadedSongs.collectAsStateWithLifecycle()
@@ -155,6 +160,20 @@ fun MainScreen(
     LaunchedEffect(Unit) {
         viewModel.transferMessage.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(Unit) {
+        viewModel.actionSnackbar.collect { req ->
+            val result = snackbarHostState.showSnackbar(
+                message = req.message,
+                actionLabel = req.actionLabel,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                req.onAction?.invoke()
+            } else {
+                req.onDismissed?.invoke()
+            }
         }
     }
 
@@ -426,6 +445,9 @@ fun MainScreen(
                                         thumbnailUrl = playlist.thumbnailUrl
                                     ))
                                 },
+                                onAddTrackToPlaylist = { track ->
+                                    songToAddToPlaylist = track.toSong()
+                                },
                                 recapPreviewMinutes = recapPreviewMinutes,
                                 recapTotalEventsCount = recapTotalEventCount,
                                 recapListeningAge = recapData.listeningAge.takeIf { it.isEligible }?.listeningAge,
@@ -499,6 +521,27 @@ fun MainScreen(
                                 onCreatePlaylist = { viewModel.createPlaylist(it) },
                                 onRenamePlaylist = { id, name -> viewModel.renamePlaylist(id, name) },
                                 onDeletePlaylist = { viewModel.deletePlaylist(it) },
+                                onCreatePlaylistWithOptions = { title, desc, privacy, syncToYtm ->
+                                    viewModel.createPlaylist(
+                                        name = title,
+                                        description = desc,
+                                        privacyStatus = privacy,
+                                        syncToYtm = syncToYtm
+                                    )
+                                },
+                                onUpdatePlaylistMetadata = { id, title, desc, privacy ->
+                                    viewModel.updatePlaylistMetadata(id, title, desc, privacy)
+                                },
+                                onDeletePlaylistWithOptions = { id, deleteFromYtm ->
+                                    viewModel.deletePlaylist(id, deleteFromYtm)
+                                },
+                                onPromoteLocalPlaylistToYtm = { id ->
+                                    viewModel.promoteLocalPlaylistToYtm(id)
+                                },
+                                onRetryPlaylistSync = { id ->
+                                    viewModel.retryPlaylistSync(id)
+                                },
+                                pendingMutationCount = pendingPlaylistMutationCount,
                                 syncedPlaylists = syncedPlaylists,
                                 authState = authState,
                                 isSyncingPlaylists = isSyncingPlaylists,
@@ -699,8 +742,12 @@ fun MainScreen(
                             onDeleteAllDownloads = { viewModel.removeAllDownloads() },
                             authState = authState,
                             isSyncingPlaylists = isSyncingPlaylists,
+                            autoSyncPlaylists = autoSyncPlaylists,
+                            onToggleAutoSyncPlaylists = { viewModel.setAutoSyncPlaylists(it) },
+                            lastPlaylistSyncAt = lastPlaylistSyncAt,
+                            pendingMutationCount = pendingPlaylistMutationCount,
                             onOpenLogin = { navigateTo(SubScreen.Login) },
-                            onSyncPlaylists = { viewModel.syncPlaylists() },
+                            onSyncPlaylists = { viewModel.syncPlaylists(force = true) },
                             onSignOut = { viewModel.signOut() },
                             onImportPlaylist = { launchImportPicker() },
                             onExportFavorites = { exportTarget = ExportTarget.Favorites },
@@ -806,38 +853,60 @@ fun MainScreen(
                         )
                     }
                     is SubScreen.PlaylistDetail -> {
+                        val livePlaylistFlow = remember(sub.playlist.id) {
+                            viewModel.observePlaylist(sub.playlist.id)
+                        }
+                        val livePlaylist by livePlaylistFlow.collectAsStateWithLifecycle(initialValue = sub.playlist)
+                        val activePlaylist = livePlaylist ?: sub.playlist
+
                         val playlistSongsFlow = remember(sub.playlist.id) {
                             viewModel.getSongsForPlaylist(sub.playlist.id)
                         }
-                        val plSongs by playlistSongsFlow.collectAsState(initial = emptyList())
-                        val localDlId = "local_${sub.playlist.id}"
-                        val isPlDownloaded = localDlId in downloadedPlaylistIds
+                        val plSongs by playlistSongsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
-                        DetailScreen(
-                            title = sub.playlist.name,
-                            subtitle = "Custom Playlist",
-                            artworkUri = plSongs.firstOrNull()?.albumArtUri,
+                        LaunchedEffect(sub.playlist.id, activePlaylist.isSyncedWithYtm, isOnline) {
+                            if (activePlaylist.isSyncedWithYtm && isOnline) {
+                                viewModel.syncSinglePlaylist(sub.playlist.id)
+                            }
+                        }
+
+                        val dlId = if (activePlaylist.isSyncedWithYtm && !activePlaylist.remotePlaylistId.isNullOrBlank()) {
+                            val rid = activePlaylist.remotePlaylistId!!
+                            if (rid == "LM") "VLLM" else "VL$rid"
+                        } else {
+                            "local_${activePlaylist.id}"
+                        }
+                        val isPlDownloaded = dlId in downloadedPlaylistIds
+                        val isPlaylistRefreshing = (activePlaylist.id in syncingPlaylistIds) || isSyncingPlaylists
+                        val combinedPickerLibrary = remember(songs, downloadedSongs, favoriteSongs) {
+                            (downloadedSongs + favoriteSongs + songs).distinctBy { it.id }
+                        }
+
+                        PlaylistDetailScreen(
+                            playlist = activePlaylist,
                             songs = plSongs,
+                            librarySongs = combinedPickerLibrary,
+                            recentSongs = downloadedSongs,
                             currentPlayingSongId = playbackState.currentSong?.id,
-                            onBack = { navigateBack() },
-                            onPlayAll = { viewModel.playQueue(plSongs, 0, sourceTitle = sub.playlist.name) },
-                            onShuffleAll = { viewModel.playQueue(plSongs.shuffled(), 0, sourceTitle = sub.playlist.name) },
-                            onSongClick = { viewModel.playSong(it, plSongs, sourceTitle = sub.playlist.name) },
-                            onToggleFavorite = { viewModel.toggleFavorite(it) },
-                            onPlayNext = { viewModel.playSongNext(it) },
-                            onAddToQueue = { viewModel.addToQueue(it) },
-                            onAddToPlaylist = { songToAddToPlaylist = it },
-                            onDownloadAll = {
-                                if (isPlDownloaded) {
-                                    navigateTo(SubScreen.DownloadedPlaylistDetail(localDlId))
-                                } else {
-                                    viewModel.downloadLocalPlaylist(sub.playlist)
-                                }
-                            },
-                            downloadButtonLabel = "Download Playlist",
+                            authState = authState,
+                            isOnline = isOnline,
+                            isRefreshing = isPlaylistRefreshing,
                             isPlaylistDownloaded = isPlDownloaded,
                             downloadStates = downloadStates,
                             downloadProgress = downloadProgress,
+                            accentColor = accentColor,
+                            onBack = { navigateBack() },
+                            onOpenLogin = { navigateTo(SubScreen.Login) },
+                            onRefreshFromYtm = { viewModel.syncSinglePlaylist(activePlaylist.id) },
+                            onRetrySync = { viewModel.retryPlaylistSync(activePlaylist.id) },
+                            onPromoteToYtm = { viewModel.promoteLocalPlaylistToYtm(activePlaylist.id) },
+                            onPlayAll = { list -> viewModel.playQueue(list, 0, sourceTitle = activePlaylist.name) },
+                            onShuffleAll = { list -> viewModel.playQueue(list.shuffled(), 0, sourceTitle = activePlaylist.name) },
+                            onSongClick = { song, list -> viewModel.playSong(song, list, sourceTitle = activePlaylist.name) },
+                            onToggleFavorite = { viewModel.toggleFavorite(it) },
+                            onPlayNext = { viewModel.playSongNext(it) },
+                            onAddToQueue = { viewModel.addToQueue(it) },
+                            onAddToOtherPlaylist = { songToAddToPlaylist = it },
                             onToggleDownload = { song ->
                                 val vid = song.remoteVideoId ?: song.id.toString()
                                 if (downloadStates[vid] == DownloadStatus.COMPLETED || song.isDownloaded) {
@@ -846,7 +915,30 @@ fun MainScreen(
                                     viewModel.downloadSong(song)
                                 }
                             },
-                            onExportPlaylist = { exportTarget = ExportTarget.LocalPlaylist(sub.playlist) },
+                            onDownloadPlaylist = {
+                                if (isPlDownloaded) {
+                                    navigateTo(SubScreen.DownloadedPlaylistDetail(dlId))
+                                } else {
+                                    viewModel.downloadLocalPlaylist(activePlaylist)
+                                }
+                            },
+                            onExportPlaylist = { exportTarget = ExportTarget.LocalPlaylist(activePlaylist) },
+                            onSearchRemoteSongs = { q -> viewModel.searchSongsForPlaylistPicker(q) },
+                            onAddSongToThisPlaylist = { song ->
+                                viewModel.addSongToPlaylist(activePlaylist.id, song)
+                            },
+                            onRemoveSongWithUndo = { song ->
+                                viewModel.removeSongFromPlaylistWithUndo(activePlaylist.id, song)
+                            },
+                            onReorderTrack = { ordered, moved, toIdx ->
+                                viewModel.reorderPlaylistTrack(activePlaylist.id, ordered, moved, toIdx)
+                            },
+                            onUpdateMetadata = { title, desc, privacy ->
+                                viewModel.updatePlaylistMetadata(activePlaylist.id, title, desc, privacy)
+                            },
+                            onDeletePlaylist = { deleteFromYtm ->
+                                viewModel.deletePlaylist(activePlaylist.id, deleteFromYtm)
+                            },
                             modifier = Modifier.statusBarsPadding()
                         )
                     }
@@ -1297,6 +1389,9 @@ fun MainScreen(
                     playbackState.currentSong?.let { viewModel.toggleFavorite(it) }
                 },
                 onOpenQueue = { isQueueOpen = true },
+                onAddToPlaylist = {
+                    playbackState.currentSong?.let { songToAddToPlaylist = it }
+                },
                 downloadStatus = playbackState.currentSong?.let { s ->
                     val vid = s.remoteVideoId ?: s.id.toString()
                     downloadStates[vid] ?: if (s.isDownloaded) DownloadStatus.COMPLETED else DownloadStatus.NOT_DOWNLOADED
@@ -1361,43 +1456,27 @@ fun MainScreen(
             )
         }
 
-        // Add to Playlist Picker Dialog
+        // Add to Playlist Liquid Glass Bottom Sheet
         songToAddToPlaylist?.let { targetSong ->
-            AlertDialog(
-                onDismissRequest = { songToAddToPlaylist = null },
-                title = { Text("Add to Playlist", color = TextPrimary) },
-                text = {
-                    if (playlists.isEmpty()) {
-                        Text("No custom playlists created yet. Create one from the Playlists tab!", color = TextSecondary)
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            playlists.forEach { pl ->
-                                LiquidGlassButton(
-                                    onClick = {
-                                        viewModel.addSongToPlaylist(pl.id, targetSong)
-                                        songToAddToPlaylist = null
-                                    },
-                                    text = pl.name,
-                                    isPrimary = false,
-                                    useLiveBackdrop = false,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
+            AddToPlaylistSheet(
+                song = targetSong,
+                playlists = playlists,
+                playlistSongIdsMap = playlistSongIdsMap,
+                isSignedIn = authState is AuthState.LoggedIn,
+                accentColor = accentColor,
+                onDismiss = { songToAddToPlaylist = null },
+                onSelectPlaylist = { pl ->
+                    viewModel.addSongToPlaylist(pl.id, targetSong)
                 },
-                confirmButton = {},
-                dismissButton = {
-                    LiquidGlassButton(
-                        onClick = { songToAddToPlaylist = null },
-                        text = "Cancel",
-                        textColor = TextSecondary,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        minHeight = 36.dp,
-                        useLiveBackdrop = false
+                onCreatePlaylistWithSong = { title, desc, privacy, syncToYtm ->
+                    viewModel.createPlaylist(
+                        name = title,
+                        description = desc,
+                        privacyStatus = privacy,
+                        syncToYtm = syncToYtm,
+                        initialSong = targetSong
                     )
-                },
-                containerColor = DarkSurface
+                }
             )
         }
 

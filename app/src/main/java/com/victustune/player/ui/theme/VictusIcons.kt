@@ -1504,6 +1504,53 @@ object VictusIcons {
             return _instagram!!
         }
 
+    private var _playlistAdd: ImageVector? = null
+    val PlaylistAdd: ImageVector
+        get() {
+            if (_playlistAdd != null) return _playlistAdd!!
+            _playlistAdd = ImageVector.Builder(
+                name = "PlaylistAdd",
+                defaultWidth = 24.dp,
+                defaultHeight = 24.dp,
+                viewportWidth = 24f,
+                viewportHeight = 24f
+            ).path(fill = SolidColor(Color.White)) {
+                moveTo(14f, 10f)
+                horizontalLineTo(3f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(11f)
+                verticalLineToRelative(-2f)
+                close()
+                moveTo(14f, 6f)
+                horizontalLineTo(3f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(11f)
+                verticalLineTo(6f)
+                close()
+                moveTo(18f, 14f)
+                verticalLineToRelative(-4f)
+                horizontalLineToRelative(-2f)
+                verticalLineToRelative(4f)
+                horizontalLineToRelative(-4f)
+                verticalLineToRelative(2f)
+                horizontalLineToRelative(4f)
+                verticalLineToRelative(4f)
+                horizontalLineToRelative(2f)
+                verticalLineToRelative(-4f)
+                horizontalLineToRelative(4f)
+                verticalLineToRelative(-2f)
+                horizontalLineToRelative(-4f)
+                close()
+                moveTo(3f, 16f)
+                horizontalLineToRelative(7f)
+                verticalLineToRelative(-2f)
+                horizontalLineTo(3f)
+                verticalLineToRelative(2f)
+                close()
+            }.build()
+            return _playlistAdd!!
+        }
+
     private var _snapchat: ImageVector? = null
     val Snapchat: ImageVector
         get() {

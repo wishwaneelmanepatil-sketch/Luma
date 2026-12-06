@@ -1,9 +1,14 @@
 package com.victustune.player.data.remote.innertube
 
+import com.victustune.player.data.auth.AuthManager
 import com.victustune.player.data.lyrics.LyricsResult
 import com.victustune.player.data.model.BrowseResult
+import com.victustune.player.data.model.PlaylistPrivacy
+import com.victustune.player.data.model.PlaylistTrackRef
+import com.victustune.player.data.model.RemotePlaylist
 import com.victustune.player.data.model.RemoteTrack
 import com.victustune.player.data.model.SearchResult
+import com.victustune.player.data.model.SyncResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -97,13 +102,30 @@ class InnerTubeClient(
 
         val auth = authManager
         val cookie = auth?.getCookie()
-        val sapisid = auth?.getSapisid()
+        val sapisid = auth?.getSapisid() ?: cookie?.let { AuthManager.extractSapisid(it) }
         if (!cookie.isNullOrEmpty() && !sapisid.isNullOrEmpty()) {
             builder.header("Cookie", cookie)
-            builder.header("Authorization", com.victustune.player.data.auth.AuthManager.generateSapisidHash(sapisid))
+            builder.header("X-Goog-AuthUser", auth?.getAuthUser() ?: "0")
+            builder.header("Authorization", AuthManager.generateSapisidHash(sapisid))
         }
 
         return builder
+    }
+
+    private fun hasValidAuthCredentials(): Boolean {
+        val auth = authManager ?: return false
+        val cookie = auth.getCookie()
+        val sapisid = auth.getSapisid() ?: cookie?.let { AuthManager.extractSapisid(it) }
+        return !cookie.isNullOrEmpty() && !sapisid.isNullOrEmpty()
+    }
+
+    fun normalizePlaylistId(playlistId: String): String {
+        val trimmed = playlistId.trim()
+        return if (trimmed.startsWith("VL") && trimmed.length > 2) {
+            trimmed.removePrefix("VL")
+        } else {
+            trimmed
+        }
     }
 
     private suspend fun refreshKeyIfNeeded() = withContext(Dispatchers.IO) {
@@ -256,7 +278,7 @@ class InnerTubeClient(
 
         val bodyString = response.body?.string() ?: "{}"
         val parsedJson = json.parseToJsonElement(bodyString).jsonObject
-        return InnerTubeParser.parseBrowse(parsedJson)
+        return InnerTubeParser.parseBrowse(parsedJson, browseId)
     }
 
     suspend fun getHomeFeed(): BrowseResult {
@@ -415,6 +437,402 @@ class InnerTubeClient(
 
         val nextContinuation = findContinuationToken(parsedJson)
         return Pair(playlists, nextContinuation)
+    }
+
+    suspend fun getUserPlaylistsSync(
+        continuation: String? = null
+    ): SyncResult<Pair<List<RemotePlaylist>, String?>> = withContext(Dispatchers.IO) {
+        if (!hasValidAuthCredentials()) {
+            return@withContext SyncResult.AuthExpired("Sign in to YouTube Music to sync playlists.")
+        }
+        try {
+            val url = if (continuation != null) {
+                "$baseUrl/browse?key=$apiKey&continuation=$continuation&ctoken=$continuation"
+            } else {
+                "$baseUrl/browse?key=$apiKey"
+            }
+            val requestBodyJson = buildJsonObject {
+                put("context", buildContext())
+                if (continuation == null) {
+                    put("browseId", "FEmusic_liked_playlists")
+                }
+            }
+            val request = createBaseRequestBuilder(url)
+                .post(requestBodyJson.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (response.code == 401 || response.code == 403) {
+                    authManager?.setSessionExpired()
+                    return@withContext SyncResult.AuthExpired()
+                }
+                if (response.code == 404) {
+                    refreshKeyIfNeeded()
+                }
+                if (!response.isSuccessful) {
+                    return@withContext SyncResult.ServerError(
+                        code = response.code,
+                        message = "Failed to fetch YouTube Music playlists (HTTP ${response.code})"
+                    )
+                }
+                val bodyString = response.body?.string() ?: "{}"
+                val parsedJson = json.parseToJsonElement(bodyString).jsonObject
+                val playlists = InnerTubeParser.parseUserPlaylists(parsedJson).toMutableList()
+                if (continuation == null && playlists.none { it.browseId == "VLLM" || it.browseId == "LM" }) {
+                    playlists.add(
+                        0,
+                        RemotePlaylist(
+                            browseId = "VLLM",
+                            title = "Liked Music",
+                            author = "Auto playlist",
+                            thumbnailUrl = null,
+                            isEditable = false
+                        )
+                    )
+                }
+                val nextToken = findContinuationToken(parsedJson)
+                SyncResult.Success(playlists to nextToken)
+            }
+        } catch (e: IOException) {
+            SyncResult.NetworkOffline(e.message ?: "Network unavailable")
+        } catch (e: Exception) {
+            SyncResult.ServerError(message = e.message ?: "Unexpected error fetching playlists")
+        }
+    }
+
+    suspend fun browsePlaylistSync(
+        playlistId: String,
+        continuation: String? = null
+    ): SyncResult<BrowseResult> = withContext(Dispatchers.IO) {
+        val cleanId = normalizePlaylistId(playlistId)
+        val browseId = if (cleanId == "LM") "VLLM" else "VL$cleanId"
+        try {
+            val url = if (continuation != null) {
+                "$baseUrl/browse?key=$apiKey&continuation=$continuation&ctoken=$continuation"
+            } else {
+                "$baseUrl/browse?key=$apiKey"
+            }
+            val requestBodyJson = buildJsonObject {
+                put("context", buildContext())
+                if (continuation == null) {
+                    put("browseId", browseId)
+                }
+            }
+            val request = createBaseRequestBuilder(url)
+                .post(requestBodyJson.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (response.code == 401 || response.code == 403) {
+                    authManager?.setSessionExpired()
+                    return@withContext SyncResult.AuthExpired()
+                }
+                if (!response.isSuccessful) {
+                    return@withContext SyncResult.ServerError(
+                        code = response.code,
+                        message = "Failed to load playlist (HTTP ${response.code})"
+                    )
+                }
+                val bodyString = response.body?.string() ?: "{}"
+                val parsedJson = json.parseToJsonElement(bodyString).jsonObject
+                SyncResult.Success(InnerTubeParser.parseBrowse(parsedJson, browseId))
+            }
+        } catch (e: IOException) {
+            SyncResult.NetworkOffline(e.message ?: "Network unavailable")
+        } catch (e: Exception) {
+            SyncResult.ServerError(message = e.message ?: "Unexpected error loading playlist")
+        }
+    }
+
+    private suspend fun executeAuthenticatedPost(
+        endpointPath: String,
+        bodyBuilder: JsonObjectBuilder.() -> Unit
+    ): SyncResult<JsonObject> = withContext(Dispatchers.IO) {
+        if (!hasValidAuthCredentials()) {
+            return@withContext SyncResult.AuthExpired("Sign in to YouTube Music to sync changes.")
+        }
+
+        fun performCall(): SyncResult<JsonObject> {
+            val url = "$baseUrl/$endpointPath?key=$apiKey"
+            val requestBodyJson = buildJsonObject {
+                put("context", buildContext())
+                bodyBuilder()
+            }
+            val request = createBaseRequestBuilder(url)
+                .post(requestBodyJson.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            return client.newCall(request).execute().use { response ->
+                when {
+                    response.code == 401 || response.code == 403 -> {
+                        authManager?.setSessionExpired()
+                        SyncResult.AuthExpired()
+                    }
+                    !response.isSuccessful -> {
+                        val errBody = runCatching { response.body?.string() }.getOrNull()
+                        SyncResult.ServerError(
+                            code = response.code,
+                            message = "YouTube Music rejected request (HTTP ${response.code})${if (!errBody.isNullOrBlank()) "" else ""}"
+                        )
+                    }
+                    else -> {
+                        val raw = response.body?.string() ?: "{}"
+                        val parsed = json.parseToJsonElement(raw).jsonObject
+                        SyncResult.Success(parsed)
+                    }
+                }
+            }
+        }
+
+        try {
+            val first = performCall()
+            if (first is SyncResult.ServerError && first.code == 404) {
+                refreshKeyIfNeeded()
+                performCall()
+            } else {
+                first
+            }
+        } catch (e: IOException) {
+            SyncResult.NetworkOffline(e.message ?: "Network unavailable")
+        } catch (e: Exception) {
+            SyncResult.ServerError(message = e.message ?: "Playlist mutation failed")
+        }
+    }
+
+    suspend fun createPlaylist(
+        title: String,
+        description: String = "",
+        privacyStatus: PlaylistPrivacy = PlaylistPrivacy.PRIVATE,
+        videoIds: List<String> = emptyList()
+    ): SyncResult<String> {
+        val cleanTitle = title.trim().ifEmpty { "Untitled Playlist" }
+        val result = executeAuthenticatedPost("playlist/create") {
+            put("title", cleanTitle)
+            put("description", description)
+            put("privacyStatus", privacyStatus.name)
+            if (videoIds.isNotEmpty()) {
+                putJsonArray("videoIds") {
+                    videoIds.forEach { add(it) }
+                }
+            }
+        }
+        return when (result) {
+            is SyncResult.Success -> {
+                val createdId = InnerTubeParser.parsePlaylistCreateResponse(result.data)
+                if (createdId != null) {
+                    SyncResult.Success(createdId)
+                } else {
+                    SyncResult.ServerError(message = "YouTube Music did not return a playlistId")
+                }
+            }
+            is SyncResult.AuthExpired -> result
+            is SyncResult.NetworkOffline -> result
+            is SyncResult.ServerError -> result
+        }
+    }
+
+    suspend fun deletePlaylist(playlistId: String): SyncResult<Unit> {
+        val cleanId = normalizePlaylistId(playlistId)
+        val result = executeAuthenticatedPost("playlist/delete") {
+            put("playlistId", cleanId)
+        }
+        return when (result) {
+            is SyncResult.Success -> SyncResult.Success(Unit)
+            is SyncResult.AuthExpired -> result
+            is SyncResult.NetworkOffline -> result
+            is SyncResult.ServerError -> result
+        }
+    }
+
+    suspend fun addTracksToPlaylist(
+        playlistId: String,
+        videoIds: List<String>
+    ): SyncResult<Map<String, String>> {
+        val filteredIds = videoIds.map { it.trim() }.filter { it.isNotEmpty() }
+        if (filteredIds.isEmpty()) return SyncResult.Success(emptyMap())
+
+        val cleanId = normalizePlaylistId(playlistId)
+        val result = executeAuthenticatedPost("browse/edit_playlist") {
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                filteredIds.forEach { videoId ->
+                    addJsonObject {
+                        put("action", "ACTION_ADD_VIDEO")
+                        put("addedVideoId", videoId)
+                    }
+                }
+            }
+        }
+        return when (result) {
+            is SyncResult.Success -> {
+                if (!InnerTubeParser.isEditPlaylistSuccess(result.data)) {
+                    SyncResult.ServerError(message = "Failed to add track(s) to YouTube Music playlist")
+                } else {
+                    SyncResult.Success(InnerTubeParser.parsePlaylistEditAddedResults(result.data))
+                }
+            }
+            is SyncResult.AuthExpired -> result
+            is SyncResult.NetworkOffline -> result
+            is SyncResult.ServerError -> result
+        }
+    }
+
+    suspend fun removeTracksFromPlaylist(
+        playlistId: String,
+        items: List<PlaylistTrackRef>
+    ): SyncResult<Unit> {
+        if (items.isEmpty()) return SyncResult.Success(Unit)
+        val cleanId = normalizePlaylistId(playlistId)
+
+        var resolvedItems = items
+        if (items.any { it.setVideoId.isNullOrBlank() }) {
+            when (val fetched = fetchAllPlaylistTracksSync(cleanId)) {
+                is SyncResult.Success -> {
+                    val remoteMap = fetched.data
+                        .filter { !it.setVideoId.isNullOrBlank() }
+                        .associateBy({ it.videoId }, { it.setVideoId!! })
+                    resolvedItems = items.mapNotNull { item ->
+                        val resolvedSetId = item.setVideoId?.takeIf { it.isNotBlank() } ?: remoteMap[item.videoId]
+                        if (resolvedSetId != null) {
+                            item.copy(setVideoId = resolvedSetId)
+                        } else {
+                            null
+                        }
+                    }
+                    if (resolvedItems.isEmpty()) {
+                        // Track(s) already absent on remote playlist
+                        return SyncResult.Success(Unit)
+                    }
+                }
+                is SyncResult.AuthExpired -> return fetched
+                is SyncResult.NetworkOffline -> return fetched
+                is SyncResult.ServerError -> return fetched
+            }
+        }
+
+        val result = executeAuthenticatedPost("browse/edit_playlist") {
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                resolvedItems.forEach { item ->
+                    val setId = item.setVideoId ?: return@forEach
+                    addJsonObject {
+                        put("action", "ACTION_REMOVE_VIDEO")
+                        put("removedVideoId", item.videoId)
+                        put("setVideoId", setId)
+                    }
+                }
+            }
+        }
+        return when (result) {
+            is SyncResult.Success -> {
+                if (!InnerTubeParser.isEditPlaylistSuccess(result.data)) {
+                    SyncResult.ServerError(message = "Failed to remove track(s) from YouTube Music playlist")
+                } else {
+                    SyncResult.Success(Unit)
+                }
+            }
+            is SyncResult.AuthExpired -> result
+            is SyncResult.NetworkOffline -> result
+            is SyncResult.ServerError -> result
+        }
+    }
+
+    suspend fun moveTrackInPlaylist(
+        playlistId: String,
+        setVideoId: String,
+        movedSetVideoIdSuccessor: String?
+    ): SyncResult<Unit> {
+        val cleanId = normalizePlaylistId(playlistId)
+        val result = executeAuthenticatedPost("browse/edit_playlist") {
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                addJsonObject {
+                    put("action", "ACTION_MOVE_VIDEO_BEFORE")
+                    put("setVideoId", setVideoId)
+                    if (!movedSetVideoIdSuccessor.isNullOrBlank()) {
+                        put("movedSetVideoIdSuccessor", movedSetVideoIdSuccessor)
+                    }
+                }
+            }
+        }
+        return when (result) {
+            is SyncResult.Success -> {
+                if (!InnerTubeParser.isEditPlaylistSuccess(result.data)) {
+                    SyncResult.ServerError(message = "Failed to reorder track in YouTube Music playlist")
+                } else {
+                    SyncResult.Success(Unit)
+                }
+            }
+            is SyncResult.AuthExpired -> result
+            is SyncResult.NetworkOffline -> result
+            is SyncResult.ServerError -> result
+        }
+    }
+
+    suspend fun updatePlaylistMetadata(
+        playlistId: String,
+        title: String? = null,
+        description: String? = null,
+        privacyStatus: PlaylistPrivacy? = null
+    ): SyncResult<Unit> {
+        if (title == null && description == null && privacyStatus == null) {
+            return SyncResult.Success(Unit)
+        }
+        val cleanId = normalizePlaylistId(playlistId)
+        val result = executeAuthenticatedPost("browse/edit_playlist") {
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                if (title != null) {
+                    addJsonObject {
+                        put("action", "ACTION_SET_PLAYLIST_NAME")
+                        put("playlistName", title)
+                    }
+                }
+                if (description != null) {
+                    addJsonObject {
+                        put("action", "ACTION_SET_PLAYLIST_DESCRIPTION")
+                        put("playlistDescription", description)
+                    }
+                }
+                if (privacyStatus != null) {
+                    addJsonObject {
+                        put("action", "ACTION_SET_PLAYLIST_PRIVACY")
+                        put("playlistPrivacy", privacyStatus.name)
+                    }
+                }
+            }
+        }
+        return when (result) {
+            is SyncResult.Success -> {
+                if (!InnerTubeParser.isEditPlaylistSuccess(result.data)) {
+                    SyncResult.ServerError(message = "Failed to update YouTube Music playlist details")
+                } else {
+                    SyncResult.Success(Unit)
+                }
+            }
+            is SyncResult.AuthExpired -> result
+            is SyncResult.NetworkOffline -> result
+            is SyncResult.ServerError -> result
+        }
+    }
+
+    private suspend fun fetchAllPlaylistTracksSync(cleanPlaylistId: String): SyncResult<List<RemoteTrack>> {
+        val tracks = mutableListOf<RemoteTrack>()
+        var continuation: String? = null
+        var pages = 0
+        do {
+            when (val res = browsePlaylistSync(cleanPlaylistId, continuation)) {
+                is SyncResult.Success -> {
+                    tracks.addAll(res.data.tracks)
+                    continuation = res.data.continuationToken
+                    pages++
+                }
+                is SyncResult.AuthExpired -> return res
+                is SyncResult.NetworkOffline -> return res
+                is SyncResult.ServerError -> return res
+            }
+        } while (!continuation.isNullOrBlank() && pages < 20)
+        return SyncResult.Success(tracks)
     }
 
     private fun findContinuationToken(json: JsonObject): String? {

@@ -11,6 +11,36 @@ enum class AudioQuality {
     LOW
 }
 
+@Serializable
+enum class PlaylistPrivacy(val label: String) {
+    PRIVATE("Private"),
+    UNLISTED("Unlisted"),
+    PUBLIC("Public");
+
+    companion object {
+        fun fromString(raw: String?): PlaylistPrivacy = when (raw?.uppercase()) {
+            "PUBLIC" -> PUBLIC
+            "UNLISTED" -> UNLISTED
+            else -> PRIVATE
+        }
+    }
+}
+
+@Immutable
+data class PlaylistTrackRef(
+    val videoId: String,
+    val setVideoId: String? = null
+)
+
+sealed class SyncResult<out T> {
+    data class Success<T>(val data: T) : SyncResult<T>()
+    data class AuthExpired(val message: String = "Session expired. Please re-sign in to YouTube Music.") : SyncResult<Nothing>()
+    data class NetworkOffline(val message: String = "Offline — queued for sync when connected.") : SyncResult<Nothing>()
+    data class ServerError(val code: Int? = null, val message: String) : SyncResult<Nothing>()
+
+    val isSuccess: Boolean get() = this is Success
+}
+
 @Immutable
 data class RemoteTrack(
     val videoId: String,
@@ -21,7 +51,8 @@ data class RemoteTrack(
     val durationText: String? = null,
     val thumbnailUrl: String? = null,
     val channelId: String? = null,
-    val releaseYear: Int? = null
+    val releaseYear: Int? = null,
+    val setVideoId: String? = null
 ) {
     fun toSong(): Song = Song.fromRemote(
         videoId = videoId,
@@ -59,7 +90,9 @@ data class RemotePlaylist(
     val title: String,
     val author: String? = null,
     val trackCountText: String? = null,
-    val thumbnailUrl: String? = null
+    val thumbnailUrl: String? = null,
+    val isEditable: Boolean = false,
+    val privacyStatus: String? = null
 )
 
 @Immutable
@@ -88,5 +121,7 @@ data class BrowseResult(
     val description: String? = null,
     val sections: List<BrowseSection> = emptyList(),
     val tracks: List<RemoteTrack> = emptyList(),
-    val continuationToken: String? = null
+    val continuationToken: String? = null,
+    val isEditable: Boolean = false,
+    val privacyStatus: String? = null
 )

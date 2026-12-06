@@ -27,15 +27,30 @@ class PlaylistRepository(
 ) {
 
     fun getPlaylists(): Flow<List<Playlist>> {
-        return playlistDao.getAllPlaylists().combine(audioRepository.songsFlow) { entities, _ ->
+        return combine(
+            playlistDao.getAllPlaylists(),
+            playlistDao.getAllPlaylistTrackCounts()
+        ) { entities, countRows ->
+            val countsMap = countRows.associateBy({ it.playlistId }, { it.trackCount })
             entities.map { entity ->
-                Playlist(
-                    id = entity.id,
-                    name = entity.name,
-                    createdAt = entity.createdAt,
-                    trackCount = 0
-                )
+                entity.toDomain(trackCount = countsMap[entity.id] ?: 0)
             }
+        }
+    }
+
+    fun observePlaylist(playlistId: Long): Flow<Playlist?> {
+        return combine(
+            playlistDao.observePlaylistById(playlistId),
+            playlistDao.getTrackCountForPlaylist(playlistId)
+        ) { entity, count ->
+            entity?.toDomain(trackCount = count)
+        }
+    }
+
+    fun observeAllPlaylistSongIds(): Flow<Map<Long, Set<Long>>> {
+        return playlistDao.getAllPlaylistSongPairs().map { pairs ->
+            pairs.groupBy({ it.playlistId }, { it.songId })
+                .mapValues { (_, ids) -> ids.toSet() }
         }
     }
 
@@ -107,7 +122,7 @@ class PlaylistRepository(
         return combine(
             playlistDao.getSongIdsForPlaylist(playlistId),
             audioRepository.songsFlow,
-            downloadedTrackDao.getAllDownloadedTracks(),
+            downloadedTrackDao.observeAllTrackDownloadStates(),
             favoriteDao.getAllFavorites(),
             savedTrackDao.getAllSavedTracks()
         ) { ids, localSongs, downloadedEntities, favEntities, savedEntities ->
@@ -177,4 +192,22 @@ class PlaylistRepository(
             ids.mapNotNull { songMap[it] }.distinctBy { it.id }
         }
     }
+}
+
+fun PlaylistEntity.toDomain(trackCount: Int = 0): Playlist {
+    return Playlist(
+        id = id,
+        name = name,
+        createdAt = createdAt,
+        trackCount = trackCount,
+        remotePlaylistId = remotePlaylistId,
+        isSyncedWithYtm = isSyncedWithYtm,
+        isEditable = isEditable,
+        description = description,
+        privacyStatus = privacyStatus,
+        lastSyncedAt = lastSyncedAt,
+        syncStatus = syncStatus,
+        thumbnailUrl = thumbnailUrl,
+        author = author
+    )
 }

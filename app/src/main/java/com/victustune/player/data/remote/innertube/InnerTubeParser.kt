@@ -89,11 +89,12 @@ object InnerTubeParser {
         )
     }
 
-    fun parseBrowse(json: JsonObject): BrowseResult {
+    fun parseBrowse(json: JsonObject, browseIdHint: String? = null): BrowseResult {
         var pageTitle = extractHeaderTitle(json)
         val headerThumb = extractHeaderThumbnail(json)
         val description = extractHeaderDescription(json)
         val headerReleaseYear = extractHeaderReleaseYear(json)
+        val (isEditable, privacyStatus) = extractPlaylistEditableInfo(json, browseIdHint)
         val sections = mutableListOf<BrowseSection>()
         val pageTracks = mutableListOf<RemoteTrack>()
         val continuationToken = findContinuationToken(json)
@@ -181,7 +182,9 @@ object InnerTubeParser {
             description = description.ifEmpty { null },
             sections = sections,
             tracks = pageTracks.distinctBy { it.videoId },
-            continuationToken = continuationToken
+            continuationToken = continuationToken,
+            isEditable = isEditable,
+            privacyStatus = privacyStatus
         )
     }
 
@@ -278,6 +281,7 @@ object InnerTubeParser {
         }
 
         val thumb = extractThumbnail(item)
+        val setVideoId = extractSetVideoId(item)
 
         return RemoteTrack(
             videoId = videoId,
@@ -288,8 +292,33 @@ object InnerTubeParser {
             durationText = durationText.ifEmpty { null },
             thumbnailUrl = thumb,
             channelId = channelId,
-            releaseYear = releaseYear
+            releaseYear = releaseYear,
+            setVideoId = setVideoId
         )
+    }
+
+    private fun extractSetVideoId(item: JsonObject): String? {
+        val direct = item["playlistItemData"]?.jsonObject
+            ?.get("playlistSetVideoId")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+        if (direct != null) return direct
+
+        var found: String? = null
+        val menuObj = item["menu"]?.jsonObject ?: return null
+        findAllObjects(menuObj, "playlistEditEndpoint") { endpoint ->
+            if (found != null) return@findAllObjects
+            val actions = endpoint["actions"]?.jsonArray ?: return@findAllObjects
+            for (actionEl in actions) {
+                val actionObj = actionEl as? JsonObject ?: continue
+                val actionType = actionObj["action"]?.jsonPrimitive?.contentOrNull
+                val candidate = actionObj["setVideoId"]?.jsonPrimitive?.contentOrNull
+                if (!candidate.isNullOrBlank() && (actionType == "ACTION_REMOVE_VIDEO" || found == null)) {
+                    found = candidate
+                    if (actionType == "ACTION_REMOVE_VIDEO") break
+                }
+            }
+        }
+        return found
     }
 
     private fun parseAlbumFromResponsiveItem(item: JsonObject): RemoteAlbum? {
@@ -344,53 +373,143 @@ object InnerTubeParser {
         val col1 = flexColumns.getOrNull(1)?.jsonObject?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
         val subtitle = extractText(col1?.get("text"))
         val thumb = extractThumbnail(item)
+        val isEditable = detectItemPlaylistEditable(item, browseId)
 
         return RemotePlaylist(
             browseId = browseId,
             title = title,
             author = subtitle,
-            thumbnailUrl = thumb
+            thumbnailUrl = thumb,
+            isEditable = isEditable
         )
     }
 
+    private fun resolveDetailHeader(json: JsonObject): JsonObject? {
+        val rawHeader = json["header"]?.jsonObject ?: return null
+        val editableWrapper = rawHeader["musicEditablePlaylistDetailHeaderRenderer"]?.jsonObject
+        val headerObj = editableWrapper?.get("header")?.jsonObject ?: rawHeader
+        return headerObj["musicDetailHeaderRenderer"]?.jsonObject
+            ?: headerObj["musicVisualHeaderRenderer"]?.jsonObject
+            ?: headerObj["musicImmersiveHeaderRenderer"]?.jsonObject
+            ?: headerObj["musicResponsiveHeaderRenderer"]?.jsonObject
+    }
+
     private fun extractHeaderTitle(json: JsonObject): String {
-        val header = json["header"]?.jsonObject ?: return ""
-        val detailHeader = header["musicDetailHeaderRenderer"]?.jsonObject
-            ?: header["musicVisualHeaderRenderer"]?.jsonObject
-            ?: header["musicImmersiveHeaderRenderer"]?.jsonObject
-            ?: header["musicResponsiveHeaderRenderer"]?.jsonObject
-            ?: return ""
+        val detailHeader = resolveDetailHeader(json) ?: return ""
         return extractText(detailHeader["title"])
     }
 
     private fun extractHeaderThumbnail(json: JsonObject): String? {
-        val header = json["header"]?.jsonObject ?: return null
-        val detailHeader = header["musicDetailHeaderRenderer"]?.jsonObject
-            ?: header["musicVisualHeaderRenderer"]?.jsonObject
-            ?: header["musicImmersiveHeaderRenderer"]?.jsonObject
-            ?: header["musicResponsiveHeaderRenderer"]?.jsonObject
-            ?: return null
+        val detailHeader = resolveDetailHeader(json) ?: return null
         return extractThumbnail(detailHeader)
     }
 
     private fun extractHeaderDescription(json: JsonObject): String {
-        val header = json["header"]?.jsonObject ?: return ""
-        val detailHeader = header["musicDetailHeaderRenderer"]?.jsonObject
-            ?: header["musicVisualHeaderRenderer"]?.jsonObject
-            ?: header["musicResponsiveHeaderRenderer"]?.jsonObject
-            ?: return ""
+        val rawHeader = json["header"]?.jsonObject
+        val editDesc = rawHeader?.get("musicEditablePlaylistDetailHeaderRenderer")?.jsonObject
+            ?.get("editHeader")?.jsonObject
+            ?.get("musicPlaylistEditHeaderRenderer")?.jsonObject
+            ?.get("description")
+        val editDescText = extractText(editDesc)
+        if (editDescText.isNotEmpty()) return editDescText
+
+        val detailHeader = resolveDetailHeader(json) ?: return ""
         return extractText(detailHeader["description"])
     }
 
     private fun extractHeaderReleaseYear(json: JsonObject): Int? {
-        val header = json["header"]?.jsonObject ?: return null
-        val detailHeader = header["musicDetailHeaderRenderer"]?.jsonObject
-            ?: header["musicResponsiveHeaderRenderer"]?.jsonObject
-            ?: return null
+        val detailHeader = resolveDetailHeader(json) ?: return null
         val subtitleText = extractText(detailHeader["subtitle"])
         val secondSubtitleText = extractText(detailHeader["secondSubtitle"])
         return ReleaseYearParser.extractYearFromSubtitle(subtitleText)
             ?: ReleaseYearParser.extractYearFromSubtitle(secondSubtitleText)
+    }
+
+    private fun extractPlaylistEditableInfo(json: JsonObject, browseIdHint: String?): Pair<Boolean, String?> {
+        val normalizedId = browseIdHint?.removePrefix("VL")
+        if (normalizedId == "LM") return false to null
+
+        var isEditable = false
+        var privacyStatus: String? = null
+
+        val rawHeader = json["header"]?.jsonObject
+        val editableHeader = rawHeader?.get("musicEditablePlaylistDetailHeaderRenderer")?.jsonObject
+        if (editableHeader != null) {
+            isEditable = true
+            val editRenderer = editableHeader["editHeader"]?.jsonObject
+                ?.get("musicPlaylistEditHeaderRenderer")?.jsonObject
+            privacyStatus = editRenderer?.get("privacy")?.jsonPrimitive?.contentOrNull
+                ?: editRenderer?.get("privacyDropdown")?.jsonObject
+                    ?.get("dropdownRenderer")?.jsonObject
+                    ?.get("entries")?.jsonArray
+                    ?.firstOrNull {
+                        it.jsonObject["dropdownItemRenderer"]?.jsonObject?.get("isSelected")?.jsonPrimitive?.booleanOrNull == true
+                    }?.jsonObject?.get("dropdownItemRenderer")?.jsonObject
+                    ?.get("onSelectCommand")?.jsonObject
+                    ?.get("playlistEditEndpoint")?.jsonObject
+                    ?.get("actions")?.jsonArray
+                    ?.firstOrNull()?.jsonObject
+                    ?.get("playlistPrivacy")?.jsonPrimitive?.contentOrNull
+        }
+
+        if (!isEditable) {
+            findAllObjects(json, "musicPlaylistEditHeaderRenderer") { editRenderer ->
+                isEditable = true
+                if (privacyStatus == null) {
+                    privacyStatus = editRenderer["privacy"]?.jsonPrimitive?.contentOrNull
+                }
+            }
+        }
+
+        if (!isEditable) {
+            findAllObjects(json, "playlistEditEndpoint") { endpoint ->
+                val actions = endpoint["actions"]?.jsonArray
+                if (actions != null && actions.any { act ->
+                        val type = act.jsonObject["action"]?.jsonPrimitive?.contentOrNull
+                        type == "ACTION_REMOVE_VIDEO" ||
+                            type == "ACTION_MOVE_VIDEO_BEFORE" ||
+                            type == "ACTION_SET_PLAYLIST_NAME" ||
+                            type == "ACTION_SET_PLAYLIST_DESCRIPTION" ||
+                            type == "ACTION_SET_PLAYLIST_PRIVACY"
+                    }
+                ) {
+                    isEditable = true
+                }
+            }
+        }
+
+        if (!isEditable) {
+            findAllObjects(json, "deletePlaylistEndpoint") {
+                isEditable = true
+            }
+        }
+
+        return isEditable to privacyStatus
+    }
+
+    private fun detectItemPlaylistEditable(item: JsonObject, browseId: String): Boolean {
+        val normalized = browseId.removePrefix("VL")
+        if (normalized == "LM" || normalized.startsWith("RD") || normalized.startsWith("OLAK")) {
+            return false
+        }
+        val menuObj = item["menu"]?.jsonObject ?: return false
+        var editable = false
+        findAllObjects(menuObj, "deletePlaylistEndpoint") { editable = true }
+        if (!editable) {
+            findAllObjects(menuObj, "playlistEditEndpoint") { editable = true }
+        }
+        if (!editable) {
+            findAllObjects(menuObj, "playlistEditorEndpoint") { editable = true }
+        }
+        if (!editable) {
+            findAllObjects(menuObj, "icon") { iconObj ->
+                val iconType = iconObj["iconType"]?.jsonPrimitive?.contentOrNull
+                if (iconType == "DELETE" || iconType == "EDIT" || iconType == "MODE_EDIT") {
+                    editable = true
+                }
+            }
+        }
+        return editable
     }
 
     private fun extractText(element: JsonElement?): String {
@@ -507,7 +626,8 @@ object InnerTubeParser {
                         browseId = browseId,
                         title = title,
                         author = subtitle.ifEmpty { "YouTube Music" },
-                        thumbnailUrl = thumb
+                        thumbnailUrl = thumb,
+                        isEditable = detectItemPlaylistEditable(item, browseId)
                     )
                 )
             }
@@ -521,6 +641,36 @@ object InnerTubeParser {
         }
 
         return playlists.distinctBy { it.browseId }
+    }
+
+    fun parsePlaylistCreateResponse(json: JsonObject): String? {
+        return json["playlistId"]?.jsonPrimitive?.contentOrNull
+            ?.trim()
+            ?.removePrefix("VL")
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    fun parsePlaylistEditAddedResults(json: JsonObject): Map<String, String> {
+        val results = json["playlistEditResults"]?.jsonArray ?: return emptyMap()
+        val mapped = linkedMapOf<String, String>()
+        for (el in results) {
+            val addedData = (el as? JsonObject)
+                ?.get("playlistEditVideoAddedResultData")?.jsonObject
+                ?: continue
+            val videoId = addedData["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val setVideoId = addedData["setVideoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            if (videoId != null && setVideoId != null) {
+                mapped[videoId] = setVideoId
+            }
+        }
+        return mapped
+    }
+
+    fun isEditPlaylistSuccess(json: JsonObject): Boolean {
+        if (json.containsKey("error")) return false
+        val status = json["status"]?.jsonPrimitive?.contentOrNull
+        if (status != null && status.equals("STATUS_FAILED", ignoreCase = true)) return false
+        return true
     }
 
     fun parseSearchSuggestions(json: JsonObject): List<String> {

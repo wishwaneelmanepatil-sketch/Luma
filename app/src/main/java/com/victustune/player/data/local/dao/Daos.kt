@@ -7,22 +7,85 @@ import com.victustune.player.data.local.entity.PlaylistEntity
 import com.victustune.player.data.local.entity.PlaylistSongCrossRef
 import kotlinx.coroutines.flow.Flow
 
+data class PlaylistTrackCountRow(
+    val playlistId: Long,
+    val trackCount: Int
+)
+
+data class PlaylistSongIdPair(
+    val playlistId: Long,
+    val songId: Long
+)
+
 @Dao
 interface PlaylistDao {
-    @Query("SELECT * FROM playlists ORDER BY name ASC")
+    @Query("SELECT * FROM playlists ORDER BY isSyncedWithYtm DESC, createdAt DESC, name ASC")
     fun getAllPlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    fun observePlaylistById(id: Long): Flow<PlaylistEntity?>
+
+    @Query("SELECT * FROM playlists WHERE id = :id LIMIT 1")
+    suspend fun getPlaylistByIdSync(id: Long): PlaylistEntity?
+
+    @Query("SELECT * FROM playlists WHERE remotePlaylistId = :remoteId LIMIT 1")
+    suspend fun getPlaylistByRemoteIdSync(remoteId: String): PlaylistEntity?
+
+    @Query("SELECT * FROM playlists WHERE isSyncedWithYtm = 1")
+    suspend fun getAllSyncedPlaylistsSync(): List<PlaylistEntity>
+
+    @Query("SELECT playlistId, COUNT(*) AS trackCount FROM playlist_songs GROUP BY playlistId")
+    fun getAllPlaylistTrackCounts(): Flow<List<PlaylistTrackCountRow>>
+
+    @Query("SELECT playlistId, songId FROM playlist_songs")
+    fun getAllPlaylistSongPairs(): Flow<List<PlaylistSongIdPair>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 
+    @Update
+    suspend fun updatePlaylist(playlist: PlaylistEntity)
+
     @Query("UPDATE playlists SET name = :newName WHERE id = :id")
     suspend fun renamePlaylist(id: Long, newName: String)
+
+    @Query("UPDATE playlists SET name = :name, description = :description, privacyStatus = :privacyStatus WHERE id = :id")
+    suspend fun updatePlaylistMetadata(id: Long, name: String, description: String?, privacyStatus: String)
+
+    @Query("UPDATE playlists SET remotePlaylistId = :remoteId, isSyncedWithYtm = :isSynced, isEditable = :isEditable, syncStatus = :syncStatus, lastSyncedAt = :lastSyncedAt WHERE id = :id")
+    suspend fun updatePlaylistSyncBinding(
+        id: Long,
+        remoteId: String?,
+        isSynced: Boolean,
+        isEditable: Boolean,
+        syncStatus: String,
+        lastSyncedAt: Long?
+    )
+
+    @Query("UPDATE playlists SET syncStatus = :syncStatus, lastSyncedAt = COALESCE(:lastSyncedAt, lastSyncedAt) WHERE id = :id")
+    suspend fun updateSyncStatus(id: Long, syncStatus: String, lastSyncedAt: Long? = null)
+
+    @Query("UPDATE playlists SET name = :name, description = :description, privacyStatus = :privacyStatus, isEditable = :isEditable, thumbnailUrl = COALESCE(:thumbnailUrl, thumbnailUrl), author = COALESCE(:author, author), lastSyncedAt = :lastSyncedAt, syncStatus = :syncStatus WHERE id = :id")
+    suspend fun updateSyncedPlaylistFromRemote(
+        id: Long,
+        name: String,
+        description: String?,
+        privacyStatus: String,
+        isEditable: Boolean,
+        thumbnailUrl: String?,
+        author: String?,
+        lastSyncedAt: Long,
+        syncStatus: String
+    )
 
     @Delete
     suspend fun deletePlaylist(playlist: PlaylistEntity)
 
     @Query("DELETE FROM playlists WHERE id = :id")
     suspend fun deletePlaylistById(id: Long)
+
+    @Query("DELETE FROM playlists WHERE isSyncedWithYtm = 1")
+    suspend fun deleteAllSyncedPlaylists()
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addSongToPlaylist(crossRef: PlaylistSongCrossRef)
@@ -36,11 +99,41 @@ interface PlaylistDao {
     @Query("SELECT songId FROM playlist_songs WHERE playlistId = :playlistId ORDER BY orderIndex ASC, addedAt ASC")
     fun getSongIdsForPlaylist(playlistId: Long): Flow<List<Long>>
 
+    @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId ORDER BY orderIndex ASC, addedAt ASC")
+    suspend fun getCrossRefsForPlaylistSync(playlistId: Long): List<PlaylistSongCrossRef>
+
+    @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId ORDER BY orderIndex ASC, addedAt ASC")
+    fun observeCrossRefsForPlaylist(playlistId: Long): Flow<List<PlaylistSongCrossRef>>
+
+    @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId LIMIT 1")
+    suspend fun getCrossRefSync(playlistId: Long, songId: Long): PlaylistSongCrossRef?
+
+    @Query("UPDATE playlist_songs SET setVideoId = :setVideoId WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun updateSetVideoId(playlistId: Long, songId: Long, setVideoId: String?)
+
+    @Query("UPDATE playlist_songs SET orderIndex = :orderIndex WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun updateOrderIndex(playlistId: Long, songId: Long, orderIndex: Int)
+
     @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlistId = :playlistId")
     fun getTrackCountForPlaylist(playlistId: Long): Flow<Int>
 
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun clearPlaylistSongs(playlistId: Long)
+
+    @Transaction
+    suspend fun replacePlaylistCrossRefs(playlistId: Long, crossRefs: List<PlaylistSongCrossRef>) {
+        clearPlaylistSongs(playlistId)
+        if (crossRefs.isNotEmpty()) {
+            addSongsToPlaylist(crossRefs)
+        }
+    }
+
+    @Transaction
+    suspend fun updateTrackOrder(playlistId: Long, orderedSongIds: List<Long>) {
+        orderedSongIds.forEachIndexed { index, songId ->
+            updateOrderIndex(playlistId, songId, index)
+        }
+    }
 }
 
 @Dao

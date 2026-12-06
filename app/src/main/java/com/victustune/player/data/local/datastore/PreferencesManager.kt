@@ -78,6 +78,8 @@ class PreferencesManager(private val context: Context) {
         val LYRICS_ALIGNMENT = stringPreferencesKey("lyrics_alignment")
         val WIDGET_TRANSPARENCY_MODE = stringPreferencesKey("widget_transparency_mode")
         val WIDGET_SHOW_LYRICS = booleanPreferencesKey("widget_show_lyrics")
+        val AUTO_SYNC_PLAYLISTS = booleanPreferencesKey("auto_sync_playlists")
+        val LAST_PLAYLIST_SYNC_AT = longPreferencesKey("last_playlist_sync_at")
     }
 
     val downloadQualityFlow: Flow<String> = context.dataStore.data.map { preferences ->
@@ -540,5 +542,21 @@ class PreferencesManager(private val context: Context) {
             }
         }
         MusicWidgetUpdater.syncPreferences(context.applicationContext, mode, enabled)
+    }
+
+    val autoSyncPlaylistsFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[PreferencesKeys.AUTO_SYNC_PLAYLISTS] ?: true
+    }
+
+    suspend fun setAutoSyncPlaylists(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.AUTO_SYNC_PLAYLISTS] = enabled }
+    }
+
+    val lastPlaylistSyncAtFlow: Flow<Long> = context.dataStore.data.map { preferences ->
+        preferences[PreferencesKeys.LAST_PLAYLIST_SYNC_AT] ?: 0L
+    }
+
+    suspend fun setLastPlaylistSyncAt(timestampMs: Long) {
+        context.dataStore.edit { it[PreferencesKeys.LAST_PLAYLIST_SYNC_AT] = timestampMs }
     }
 }

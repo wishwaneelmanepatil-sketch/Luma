@@ -28,6 +28,8 @@ import com.victustune.player.data.local.entity.SearchHistoryEntity
 import com.victustune.player.data.local.entity.SyncedPlaylistEntity
 import com.victustune.player.data.lyrics.LyricsDao
 import com.victustune.player.data.lyrics.LyricsEntity
+import com.victustune.player.data.playlists.PendingPlaylistMutationDao
+import com.victustune.player.data.playlists.PendingPlaylistMutationEntity
 
 @Database(
     entities = [
@@ -42,9 +44,10 @@ import com.victustune.player.data.lyrics.LyricsEntity
         LyricsEntity::class,
         DownloadedPlaylistEntity::class,
         DownloadedPlaylistTrackCrossRef::class,
-        ListeningEventEntity::class
+        ListeningEventEntity::class,
+        PendingPlaylistMutationEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class VictusTuneDatabase : RoomDatabase() {
@@ -58,6 +61,7 @@ abstract class VictusTuneDatabase : RoomDatabase() {
     abstract fun lyricsDao(): LyricsDao
     abstract fun downloadedPlaylistDao(): DownloadedPlaylistDao
     abstract fun listeningEventDao(): ListeningEventDao
+    abstract fun pendingPlaylistMutationDao(): PendingPlaylistMutationDao
 
     companion object {
         @Volatile
@@ -155,6 +159,39 @@ abstract class VictusTuneDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `remotePlaylistId` TEXT")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `isSyncedWithYtm` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `isEditable` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `description` TEXT")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `privacyStatus` TEXT NOT NULL DEFAULT 'PRIVATE'")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `lastSyncedAt` INTEGER")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `syncStatus` TEXT NOT NULL DEFAULT 'LOCAL_ONLY'")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `thumbnailUrl` TEXT")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `author` TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlists_remotePlaylistId` ON `playlists` (`remotePlaylistId`)")
+
+                db.execSQL("ALTER TABLE `playlist_songs` ADD COLUMN `setVideoId` TEXT")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_playlist_mutations` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `localPlaylistId` INTEGER NOT NULL,
+                        `remotePlaylistId` TEXT,
+                        `actionType` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `retryCount` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_playlist_mutations_localPlaylistId` ON `pending_playlist_mutations` (`localPlaylistId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_playlist_mutations_createdAt` ON `pending_playlist_mutations` (`createdAt`)")
+            }
+        }
+
         fun getInstance(context: Context): VictusTuneDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -162,7 +199,13 @@ abstract class VictusTuneDatabase : RoomDatabase() {
                     VictusTuneDatabase::class.java,
                     "victustune_database"
                 )
-                    .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .addMigrations(
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9,
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
+                    )
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

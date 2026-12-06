@@ -161,6 +161,7 @@ fun NowPlayingSheet(
     onCycleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenQueue: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
     downloadStatus: DownloadStatus = DownloadStatus.NOT_DOWNLOADED,
     downloadProgress: Float = 0f,
     onToggleDownload: (() -> Unit)? = null,
@@ -447,6 +448,27 @@ fun NowPlayingSheet(
                                     onOpenQueue()
                                 }
                             )
+                            if (onAddToPlaylist != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Add to Playlist",
+                                            color = TextPrimary
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = VictusIcons.PlaylistAdd,
+                                            contentDescription = null,
+                                            tint = VividCyan
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onAddToPlaylist()
+                                    }
+                                )
+                            }
                             if (onToggleDownload != null) {
                                 val isDownloaded = song.isDownloaded || downloadStatus == DownloadStatus.COMPLETED
                                 DropdownMenuItem(

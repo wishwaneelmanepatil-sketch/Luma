@@ -126,6 +126,10 @@ fun SettingsScreen(
     onDeleteAllDownloads: () -> Unit,
     authState: AuthState,
     isSyncingPlaylists: Boolean,
+    autoSyncPlaylists: Boolean = true,
+    onToggleAutoSyncPlaylists: (Boolean) -> Unit = {},
+    lastPlaylistSyncAt: Long = 0L,
+    pendingMutationCount: Int = 0,
     onOpenLogin: () -> Unit,
     onSyncPlaylists: () -> Unit,
     onSignOut: () -> Unit,
@@ -889,7 +893,7 @@ fun SettingsScreen(
                                             onClick = onSyncPlaylists,
                                             enabled = !isSyncingPlaylists,
                                             isLoading = isSyncingPlaylists,
-                                            text = if (isSyncingPlaylists) "Syncing..." else "Sync Playlists",
+                                            text = if (isSyncingPlaylists) "Syncing..." else "Sync Now",
                                             leadingIcon = if (!isSyncingPlaylists) VictusIcons.Sync else null,
                                             leadingIconTint = VividCyan,
                                             isPrimary = false,
@@ -905,6 +909,39 @@ fun SettingsScreen(
                                             useLiveBackdrop = false,
                                             modifier = Modifier.weight(1f)
                                         )
+                                    }
+
+                                    GlassSwitchRow(
+                                        title = "Auto-Sync YouTube Music Playlists",
+                                        subtitle = "Sync playlists on startup and flush offline edits automatically",
+                                        checked = autoSyncPlaylists,
+                                        accentColor = VividCyan,
+                                        onCheckedChange = onToggleAutoSyncPlaylists
+                                    )
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.Black.copy(alpha = 0.20f))
+                                            .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Last synced: ${formatPlaylistSyncTimestamp(lastPlaylistSyncAt)}",
+                                            color = TextSecondary,
+                                            fontSize = 11.5.sp
+                                        )
+                                        if (pendingMutationCount > 0) {
+                                            Text(
+                                                text = "$pendingMutationCount pending",
+                                                color = Color(0xFFFBBF24),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1555,5 +1592,19 @@ private fun formatSettingsBytes(bytes: Long): String {
         mb < 1.0 -> "%.1f KB".format(bytes.toDouble() / 1024)
         mb >= 1024.0 -> "%.2f GB".format(mb / 1024.0)
         else -> "%.1f MB".format(mb)
+    }
+}
+
+private fun formatPlaylistSyncTimestamp(timestampMs: Long): String {
+    if (timestampMs <= 0L) return "Never"
+    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = mins / 60L
+    val days = hours / 24L
+    return when {
+        mins < 1L -> "Just now"
+        mins < 60L -> "${mins}m ago"
+        hours < 24L -> "${hours}h ago"
+        else -> "${days}d ago"
     }
 }

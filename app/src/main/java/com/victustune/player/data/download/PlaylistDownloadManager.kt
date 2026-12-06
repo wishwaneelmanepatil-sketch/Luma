@@ -87,13 +87,19 @@ class PlaylistDownloadManager(
         if (songs.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("Playlist is empty"))
         }
-        val playlistId = "local_${playlist.id}"
-        val coverUrl = songs.firstOrNull { it.albumArtUri != null }?.albumArtUri?.toString()
+        val isSyncedYtm = playlist.isSyncedWithYtm && !playlist.remotePlaylistId.isNullOrBlank()
+        val playlistId = if (isSyncedYtm) {
+            val rid = playlist.remotePlaylistId!!
+            if (rid == "LM") "VLLM" else "VL$rid"
+        } else {
+            "local_${playlist.id}"
+        }
+        val coverUrl = playlist.thumbnailUrl ?: songs.firstOrNull { it.albumArtUri != null }?.albumArtUri?.toString()
         downloadPlaylist(
             playlistId = playlistId,
             title = playlist.name,
-            subtitleOrAuthor = "Local Playlist",
-            sourceType = DownloadedPlaylistEntity.SOURCE_LOCAL,
+            subtitleOrAuthor = if (isSyncedYtm) (playlist.author ?: "YouTube Music") else "Local Playlist",
+            sourceType = if (isSyncedYtm) DownloadedPlaylistEntity.SOURCE_YOUTUBE_MUSIC else DownloadedPlaylistEntity.SOURCE_LOCAL,
             coverUrl = coverUrl,
             tracks = songs
         )
