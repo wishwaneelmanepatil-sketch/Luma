@@ -71,7 +71,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            // Keep applicationId = "com.victustune.liquid" for in-place updates when building with debug.keystore
         }
     }
 
