@@ -27,7 +27,7 @@ android {
         applicationId = "com.victustune.liquid"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
+        versionCode = 8
         versionName = "1.1"
 
         buildConfigField("String", "META_APP_ID", "\"\"")
