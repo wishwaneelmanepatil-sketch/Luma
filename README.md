@@ -2,7 +2,7 @@
 
 **Luma** (formerly *Victus Tune*) — a sleek, audiophile Android music player built with **Kotlin**, **Jetpack Compose**, **Media3**, and **crystal-clear Liquid Glass optics**.
 
-> Current release: **stable release 1.1** (`v1.1`)
+> Current release: **stable release 1.2** (`v1.2`)
 
 ---
 
@@ -34,6 +34,13 @@
 
 - **Liquid Glass Home Screen Widget (Live Synced Lyrics)**
   - Responsive Jetpack Glance widget (`2×2`, `4×1`, `4×2`, and `4×3+` Tall Lyrics layouts) with Ultra Clear, Balanced, and Poster Glow transparency modes, direct Media3 transport & favorite controls, deep-linking into Now Playing / Lyrics, and battery-safe exact next-line lyric syncing (`PowerManager.isInteractive` + active-widget gated).
+
+- **Spotify Playlist Connect & Smart Track Matching**
+  - Zero-setup public Spotify playlist & album link importer (`open.spotify.com`, `spotify.link`, `spotify:` URIs, plus **Share from Spotify** Android intent support) and optional full Spotify account connection via 2026 Web API & OAuth 2.0 PKCE.
+  - Duration-aware InnerTube candidate scoring with Room match caching (`spotify_track_matches`), one-tap re-sync, manual **Fix Match** rematching, optional YouTube Music playlist mirroring, and full compatibility with offline downloads, Lyrics, Sound Studio, Widget, and Luma Recap.
+
+- **Two-Way YouTube Music Playlist Sync & Editing**
+  - Create, rename, edit metadata/privacy, add/remove tracks (with Undo), drag-to-reorder tracks, and offline-first queued mutations backed by Room (`pending_playlist_mutations`).
 
 ---
 

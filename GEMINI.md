@@ -1,7 +1,7 @@
 # GEMINI.md — Luma Architecture & Engineering Guide
 
 > **App Name:** Luma (formerly *Victus Tune Liquid*)
-> **Current Version:** `1.1` (`versionCode = 8`)
+> **Current Version:** `1.2` (`versionCode = 8`)
 > **Repository:** `wishwaneelmanepatil-sketch/Luma` (`main`)
 > **Namespace / Application ID:** `namespace = "com.victustune.player"`, `applicationId = "com.victustune.liquid"` (debug uses `.debug` suffix so it installs alongside release builds without uninstalling)
 
