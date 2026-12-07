@@ -11,7 +11,7 @@
 
 - **Keep existing internal identifiers intact** so user upgrades preserve Room playlists, offline downloads, settings, and YouTube Music sessions:
   - `applicationId`: `"com.victustune.liquid"` (`app/build.gradle.kts`)
-  - Room database name: `"victustune_database"` (`VictusTuneDatabase.kt`, currently **`version = 11`**)
+  - Room database name: `"victustune_database"` (`VictusTuneDatabase.kt`, currently **`version = 12`**)
   - DataStore preferences name: `"victustune_settings"` (`PreferencesManager.kt`)
   - Crypto fallback key in `CryptoManager.kt`: `"VictusTuneStaticSecKeyFallback12"` (do not alter; used for stored cookie decryption)
 - **Icons & Logo:** `#1D222F` background (`res/drawable/ic_launcher_background.xml`), white emblem (`res/drawable-nodpi/ic_launcher_foreground.png`, `res/drawable-nodpi/ic_luma_logo.png`), and `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher*.png`.
@@ -22,11 +22,11 @@
 
 ## 2. Core Architecture
 
-- **DI & Lifecycle (`VictusTuneApp.kt`):** Manual `AppContainer` singleton holding OkHttp, `InnerTubeClient`, `StreamResolver` (NewPipeExtractor + best-quality Opus/AAC selector), `AuthManager`, `VictusTuneDatabase`, `PreferencesManager`, `DownloadRepository`, `PlaylistDownloadManager`, `PlaylistSyncRepository`, `LyricsRepository`, `RecapRepository`, `SpatialAudioController`, `EqAudioController`, `LoudnessNormalizer`, and `MusicController`.
+- **DI & Lifecycle (`VictusTuneApp.kt`):** Manual `AppContainer` singleton holding OkHttp, `InnerTubeClient`, `StreamResolver` (NewPipeExtractor + best-quality Opus/AAC selector), `AuthManager`, `VictusTuneDatabase`, `PreferencesManager`, `DownloadRepository`, `PlaylistDownloadManager`, `PlaylistSyncRepository`, `SpotifyLinkImporter`, `SpotifyAuthManager`, `SpotifyApiClient`, `SpotifyTrackMatcher`, `SpotifyPlaylistRepository`, `LyricsRepository`, `RecapRepository`, `SpatialAudioController`, `EqAudioController`, `LoudnessNormalizer`, and `MusicController`.
 - **Navigation (`ui/screens/MainScreen.kt`):** Custom `SubScreen` sealed hierarchy (`Main`, `Search`, `Equalizer`, `Settings`, `Login`, `Recap`, `AlbumDetail`, `ArtistDetail`, `PlaylistDetail`, `DownloadedPlaylistDetail`, `FavoritesDetail`, `RemoteDetail`) managed with `backStack = remember { mutableStateListOf<SubScreen>() }`, `AnimatedContent`, and prioritized `BackHandler` stack (no `NavHost` used).
   - Full-screen destinations (`SubScreen.Settings`, `SubScreen.Login`, `SubScreen.Recap`) and `isNowPlayingExpanded` hide `FloatingMacDock` and `MiniPlayer` cleanly.
-- **Database Schema (`VictusTuneDatabase` v11):**
-  - Migrations: `MIGRATION_6_7` (`lyrics_cache`), `MIGRATION_7_8` (`downloaded_playlists`, `downloaded_playlist_tracks`, extended `downloaded_tracks`), `MIGRATION_8_9` (`listening_events`), `MIGRATION_9_10` (`listening_events.releaseYear`), `MIGRATION_10_11` (`playlists` sync columns, `playlist_songs.setVideoId`, `pending_playlist_mutations`).
+- **Database Schema (`VictusTuneDatabase` v12):**
+  - Migrations: `MIGRATION_6_7` (`lyrics_cache`), `MIGRATION_7_8` (`downloaded_playlists`, `downloaded_playlist_tracks`, extended `downloaded_tracks`), `MIGRATION_8_9` (`listening_events`), `MIGRATION_9_10` (`listening_events.releaseYear`), `MIGRATION_10_11` (`playlists` sync columns, `playlist_songs.setVideoId`, `pending_playlist_mutations`), `MIGRATION_11_12` (`playlists` Spotify sync columns, `playlist_songs.spotifyTrackId`, `spotify_track_matches`, `spotify_unmatched_tracks`).
   - Always bump version and write explicit non-destructive `Migration(x, y)` SQL when altering Room tables.
 - **Data Flows (`PlayerViewModel.kt`):** Exposes `StateFlow`s for library media, playback state & isolated `PlaybackProgressState`, Explore feed, Offline `DownloadedPlaylistSummary`, synced lyrics (`LyricsResult`), `SoundStudioSettings`, `SpatialAudioSettings`, `AppearancePreferences`, and `LumaRecapData` (including `ListeningAgeResult`).
 
@@ -86,6 +86,11 @@
 ### YouTube Music Playlist Sync & Editing
 - `app/src/main/java/com/victustune/player/data/playlists/PendingPlaylistMutationEntity.kt` · `PendingPlaylistMutationDao.kt` · `PlaylistSyncRepository.kt`
 - `app/src/main/java/com/victustune/player/ui/screens/library/PlaylistDetailScreen.kt` · `PlaylistManagementSheets.kt` · `PlaylistsScreen.kt`
+
+### Spotify Playlist Connect & Track Matching
+- `app/src/main/java/com/victustune/player/data/spotify/SpotifyModels.kt` · `SpotifyLinkImporter.kt` · `SpotifyAuthManager.kt` · `SpotifyApiClient.kt`
+- `app/src/main/java/com/victustune/player/data/spotify/SpotifyTrackMatchEntity.kt` · `SpotifyTrackMatchDao.kt` · `SpotifyTrackMatcher.kt` · `SpotifyPlaylistRepository.kt`
+- `app/src/main/java/com/victustune/player/ui/screens/spotify/SpotifyConnectSheet.kt` · `FixMatchSheet.kt`
 
 ---
 

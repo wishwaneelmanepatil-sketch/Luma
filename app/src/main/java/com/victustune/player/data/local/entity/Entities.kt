@@ -10,7 +10,7 @@ import com.victustune.player.data.model.TrackSource
 
 @Entity(
     tableName = "playlists",
-    indices = [Index("remotePlaylistId")]
+    indices = [Index("remotePlaylistId"), Index("spotifyPlaylistId")]
 )
 data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true)
@@ -25,7 +25,11 @@ data class PlaylistEntity(
     val lastSyncedAt: Long? = null,
     val syncStatus: String = "LOCAL_ONLY", // SYNCED, PENDING, SYNCING, ERROR, LOCAL_ONLY
     val thumbnailUrl: String? = null,
-    val author: String? = null
+    val author: String? = null,
+    val spotifyPlaylistId: String? = null,
+    val spotifySourceUrl: String? = null,
+    val spotifySyncType: String? = null, // "LINK_IMPORT" / "ACCOUNT_SYNC" / null
+    val spotifyLastSyncedAt: Long? = null
 )
 
 @Entity(
@@ -38,7 +42,8 @@ data class PlaylistSongCrossRef(
     val songId: Long,
     val orderIndex: Int = 0,
     val addedAt: Long = System.currentTimeMillis(),
-    val setVideoId: String? = null
+    val setVideoId: String? = null,
+    val spotifyTrackId: String? = null
 )
 
 @Entity(tableName = "favorites")

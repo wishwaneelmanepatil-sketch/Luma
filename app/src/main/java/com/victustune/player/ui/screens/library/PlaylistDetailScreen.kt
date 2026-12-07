@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -59,6 +60,7 @@ import com.victustune.player.data.model.Playlist
 import com.victustune.player.data.model.PlaylistPrivacy
 import com.victustune.player.data.model.RemoteTrack
 import com.victustune.player.data.model.Song
+import com.victustune.player.data.spotify.SpotifyUnmatchedTrackEntity
 import com.victustune.player.ui.components.LiquidGlassButton
 import com.victustune.player.ui.components.LiquidGlassChip
 import com.victustune.player.ui.components.LiquidGlassIconButton
@@ -103,6 +105,11 @@ fun PlaylistDetailScreen(
     onReorderTrack: (orderedSongs: List<Song>, movedSong: Song, toIndex: Int) -> Unit,
     onUpdateMetadata: (title: String, description: String?, privacy: PlaylistPrivacy) -> Unit,
     onDeletePlaylist: (deleteFromYtm: Boolean) -> Unit,
+    isSpotifySyncing: Boolean = false,
+    unmatchedSpotifyTracks: List<SpotifyUnmatchedTrackEntity> = emptyList(),
+    onSyncFromSpotify: (() -> Unit)? = null,
+    onFixMatchSong: ((Song) -> Unit)? = null,
+    onFixMatchUnmatched: ((SpotifyUnmatchedTrackEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -331,6 +338,15 @@ fun PlaylistDetailScreen(
                             }
                         )
                     }
+                    if (playlist.isSpotifyLinked && onSyncFromSpotify != null) {
+                        DropdownMenuItem(
+                            text = { Text("Sync from Spotify", color = Color(0xFF1DB954)) },
+                            onClick = {
+                                showTopOverflowMenu = false
+                                onSyncFromSpotify()
+                            }
+                        )
+                    }
                     if (playlist.isEditable) {
                         DropdownMenuItem(
                             text = { Text("Edit Playlist", color = TextPrimary) },
@@ -362,10 +378,11 @@ fun PlaylistDetailScreen(
 
         // Pull-to-refresh wrapping playlist content
         PullToRefreshBox(
-            isRefreshing = isRefreshing,
+            isRefreshing = isRefreshing || isSpotifySyncing,
             onRefresh = {
-                if (playlist.isSyncedWithYtm) {
-                    onRefreshFromYtm()
+                when {
+                    playlist.isSpotifyLinked && onSyncFromSpotify != null -> onSyncFromSpotify()
+                    playlist.isSyncedWithYtm -> onRefreshFromYtm()
                 }
             },
             modifier = Modifier
@@ -508,6 +525,15 @@ fun PlaylistDetailScreen(
                             isSyncingNow = isRefreshing || playlist.syncStatus == Playlist.SYNC_STATUS_SYNCING,
                             onRetry = onRetrySync
                         )
+
+                        if (playlist.isSpotifyLinked) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SpotifyLinkedBadgeRow(
+                                playlist = playlist,
+                                isSyncing = isSpotifySyncing,
+                                onSyncClick = { onSyncFromSpotify?.invoke() }
+                            )
+                        }
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -781,10 +807,90 @@ fun PlaylistDetailScreen(
                                 downloadStatus = status,
                                 downloadProgress = progress,
                                 onToggleDownload = { onToggleDownload(song) },
+                                onFixMatch = if (playlist.isSpotifyLinked && onFixMatchSong != null) {
+                                    { onFixMatchSong(song) }
+                                } else null,
                                 onRemoveFromPlaylist = if (playlist.isEditable) {
                                     { onRemoveSongWithUndo(song) }
                                 } else null
                             )
+                        }
+                    }
+                }
+
+                if (playlist.isSpotifyLinked && unmatchedSpotifyTracks.isNotEmpty()) {
+                    item(key = "spotify_unmatched_section") {
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.Black.copy(alpha = 0.28f))
+                                .border(0.75.dp, Color(0x66FBBF24), RoundedCornerShape(16.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "${unmatchedSpotifyTracks.size} Unmatched Spotify Track(s)",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            Text(
+                                text = "Tap Fix Match to pick the right YouTube Music song manually.",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            unmatchedSpotifyTracks.forEach { unmatched ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.Black.copy(alpha = 0.25f))
+                                        .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = unmatched.title,
+                                            color = TextPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = unmatched.artist,
+                                            color = TextSecondary,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    LiquidGlassButton(
+                                        onClick = { onFixMatchUnmatched?.invoke(unmatched) },
+                                        text = "Fix Match",
+                                        accentColor = Color(0xFF1DB954),
+                                        fontSize = 11.5.sp,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        minHeight = 32.dp,
+                                        useLiveBackdrop = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -893,6 +999,81 @@ private fun PlaylistSyncStatusPill(
             color = tint,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun SpotifyLinkedBadgeRow(
+    playlist: Playlist,
+    isSyncing: Boolean,
+    onSyncClick: () -> Unit
+) {
+    val spotifyGreen = Color(0xFF1DB954)
+    val lastSyncText = remember(playlist.spotifyLastSyncedAt) {
+        val ts = playlist.spotifyLastSyncedAt ?: 0L
+        if (ts <= 0L) {
+            "Never synced"
+        } else {
+            val diffMin = ((System.currentTimeMillis() - ts) / 60_000L).coerceAtLeast(0L)
+            when {
+                diffMin < 1L -> "Just now"
+                diffMin < 60L -> "${diffMin}m ago"
+                diffMin < 1440L -> "${diffMin / 60L}h ago"
+                else -> "${diffMin / 1440L}d ago"
+            }
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.26f))
+                .border(
+                    width = 0.75.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            spotifyGreen.copy(alpha = 0.55f),
+                            Color.White.copy(alpha = 0.10f),
+                            spotifyGreen.copy(alpha = 0.30f)
+                        )
+                    ),
+                    shape = CircleShape
+                )
+                .padding(horizontal = 11.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(spotifyGreen)
+            )
+            Text(
+                text = "Spotify Linked · Last synced $lastSyncText",
+                color = spotifyGreen,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        LiquidGlassButton(
+            onClick = onSyncClick,
+            text = if (isSyncing) "Syncing…" else "Sync from Spotify",
+            leadingIcon = if (!isSyncing) Icons.Default.Refresh else null,
+            leadingIconTint = spotifyGreen,
+            isLoading = isSyncing,
+            enabled = !isSyncing,
+            accentColor = spotifyGreen,
+            fontSize = 11.5.sp,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            minHeight = 28.dp,
+            useLiveBackdrop = false
         )
     }
 }

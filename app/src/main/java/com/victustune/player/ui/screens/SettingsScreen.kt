@@ -58,7 +58,9 @@ import com.victustune.player.data.audio.SpatialAudioSettings
 import com.victustune.player.data.audio.SpatialAudioStatus
 import com.victustune.player.data.audio.SpatialPreset
 import com.victustune.player.data.model.*
+import com.victustune.player.data.spotify.SpotifyAuthState
 import com.victustune.player.ui.components.*
+import com.victustune.player.ui.screens.spotify.copyToClipboard
 import com.victustune.player.ui.theme.*
 
 private data class BetaTesterEntry(
@@ -136,6 +138,15 @@ fun SettingsScreen(
     onImportPlaylist: () -> Unit,
     onExportFavorites: () -> Unit,
     onExportDownloads: () -> Unit,
+    spotifyAuthState: SpotifyAuthState = SpotifyAuthState.LoggedOut,
+    spotifyClientId: String = "",
+    spotifyRedirectUri: String = "",
+    onSaveSpotifyClientId: (String) -> Unit = {},
+    onOpenSpotifyConnectLink: () -> Unit = {},
+    onOpenSpotifyAccountTab: () -> Unit = {},
+    onConnectSpotifyAccount: () -> Unit = {},
+    onDisconnectSpotifyAccount: () -> Unit = {},
+    onShowToastMessage: (String) -> Unit = {},
     recapPreviewMinutes: Int = 0,
     recapTotalEventsCount: Int = 0,
     recapListeningAge: Int? = null,
@@ -979,6 +990,26 @@ fun SettingsScreen(
 
                         SettingsDivider()
 
+                        SettingsSubLabel("Spotify")
+                        SpotifySettingsSection(
+                            spotifyAuthState = spotifyAuthState,
+                            spotifyClientId = spotifyClientId,
+                            spotifyRedirectUri = spotifyRedirectUri,
+                            onSaveSpotifyClientId = onSaveSpotifyClientId,
+                            onOpenSpotifyConnectLink = onOpenSpotifyConnectLink,
+                            onOpenSpotifyAccountTab = onOpenSpotifyAccountTab,
+                            onConnectSpotifyAccount = onConnectSpotifyAccount,
+                            onDisconnectSpotifyAccount = onDisconnectSpotifyAccount,
+                            onCopyRedirectUri = {
+                                if (spotifyRedirectUri.isNotBlank()) {
+                                    copyToClipboard(context, "Spotify Redirect URI", spotifyRedirectUri)
+                                    onShowToastMessage("Spotify Redirect URI copied")
+                                }
+                            }
+                        )
+
+                        SettingsDivider()
+
                         SettingsSubLabel("Playlist Import & Export")
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1606,5 +1637,236 @@ private fun formatPlaylistSyncTimestamp(timestampMs: Long): String {
         mins < 60L -> "${mins}m ago"
         hours < 24L -> "${hours}h ago"
         else -> "${days}d ago"
+    }
+}
+
+@Composable
+private fun SpotifySettingsSection(
+    spotifyAuthState: SpotifyAuthState,
+    spotifyClientId: String,
+    spotifyRedirectUri: String,
+    onSaveSpotifyClientId: (String) -> Unit,
+    onOpenSpotifyConnectLink: () -> Unit,
+    onOpenSpotifyAccountTab: () -> Unit,
+    onConnectSpotifyAccount: () -> Unit,
+    onDisconnectSpotifyAccount: () -> Unit,
+    onCopyRedirectUri: () -> Unit
+) {
+    val spotifyGreen = Color(0xFF1DB954)
+    var showClientIdConfig by remember { mutableStateOf(false) }
+    var clientIdInput by remember(spotifyClientId) { mutableStateOf(spotifyClientId) }
+
+    when (spotifyAuthState) {
+        is SpotifyAuthState.Connected -> {
+            val profile = spotifyAuthState.profile
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (!profile?.avatarUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = profile?.avatarUrl,
+                            contentDescription = profile?.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(spotifyGreen.copy(alpha = 0.24f))
+                                .border(0.75.dp, spotifyGreen.copy(alpha = 0.50f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = (profile?.displayName?.take(1) ?: "S").uppercase(),
+                                fontWeight = FontWeight.Bold,
+                                color = spotifyGreen,
+                                fontSize = 17.sp
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = profile?.displayName ?: "Spotify Account",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Connected • OAuth PKCE",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = spotifyGreen
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LiquidGlassButton(
+                        onClick = onOpenSpotifyAccountTab,
+                        text = "Sync Playlists",
+                        leadingIcon = VictusIcons.Sync,
+                        leadingIconTint = spotifyGreen,
+                        accentColor = spotifyGreen,
+                        fontSize = 12.sp,
+                        useLiveBackdrop = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    LiquidGlassButton(
+                        onClick = onDisconnectSpotifyAccount,
+                        text = "Disconnect",
+                        textColor = Color(0xFFFF6B6B),
+                        accentColor = Color(0xFFFF6B6B),
+                        fontSize = 12.sp,
+                        useLiveBackdrop = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        is SpotifyAuthState.LoggedOut,
+        is SpotifyAuthState.Connecting -> {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Import public Spotify playlists with a link, or connect your Spotify account for private playlists & Liked Songs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LiquidGlassButton(
+                        onClick = onOpenSpotifyConnectLink,
+                        text = "Import via Link",
+                        leadingIcon = VictusIcons.ImportPlaylist,
+                        leadingIconTint = spotifyGreen,
+                        accentColor = spotifyGreen,
+                        fontSize = 12.sp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                        useLiveBackdrop = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    LiquidGlassButton(
+                        onClick = {
+                            if (spotifyClientId.isNotBlank()) {
+                                onConnectSpotifyAccount()
+                            } else {
+                                onOpenSpotifyAccountTab()
+                            }
+                        },
+                        text = "Connect Spotify",
+                        isPrimary = true,
+                        accentColor = spotifyGreen,
+                        fontSize = 12.sp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+                        useLiveBackdrop = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showClientIdConfig = !showClientIdConfig }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (spotifyClientId.isBlank()) {
+                            "Configure Spotify Client ID & Redirect URI"
+                        } else {
+                            "Client ID configured • Tap to edit"
+                        },
+                        fontSize = 12.sp,
+                        color = VividCyan,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (showClientIdConfig) "Hide" else "Setup",
+                        fontSize = 11.5.sp,
+                        color = TextSecondary
+                    )
+                }
+
+                if (showClientIdConfig) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.22f))
+                            .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Redirect URI (add in Spotify Developer Dashboard):",
+                            fontSize = 11.5.sp,
+                            color = TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = spotifyRedirectUri,
+                                fontSize = 11.sp,
+                                color = VividCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            LiquidGlassButton(
+                                onClick = onCopyRedirectUri,
+                                text = "Copy",
+                                accentColor = VividCyan,
+                                fontSize = 11.sp,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                minHeight = 28.dp,
+                                useLiveBackdrop = false
+                            )
+                        }
+                        OutlinedTextField(
+                            value = clientIdInput,
+                            onValueChange = { clientIdInput = it },
+                            label = { Text("Spotify Client ID", color = TextSecondary, fontSize = 12.sp) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = spotifyGreen,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                cursorColor = spotifyGreen
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        LiquidGlassButton(
+                            onClick = { onSaveSpotifyClientId(clientIdInput) },
+                            text = "Save Client ID",
+                            enabled = clientIdInput.trim().isNotBlank(),
+                            accentColor = spotifyGreen,
+                            fontSize = 12.sp,
+                            minHeight = 34.dp,
+                            useLiveBackdrop = false,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
     }
 }

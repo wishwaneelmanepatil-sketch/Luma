@@ -208,6 +208,10 @@ fun PlaylistEntity.toDomain(trackCount: Int = 0): Playlist {
         lastSyncedAt = lastSyncedAt,
         syncStatus = syncStatus,
         thumbnailUrl = thumbnailUrl,
-        author = author
+        author = author,
+        spotifyPlaylistId = spotifyPlaylistId,
+        spotifySourceUrl = spotifySourceUrl,
+        spotifySyncType = spotifySyncType,
+        spotifyLastSyncedAt = spotifyLastSyncedAt
     )
 }

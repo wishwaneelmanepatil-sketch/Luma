@@ -94,6 +94,8 @@ fun PlaylistsScreen(
     onExportFavorites: () -> Unit = {},
     onExportDownloads: () -> Unit = {},
     onExportRemotePlaylist: (RemotePlaylist) -> Unit = {},
+    onOpenSpotifyConnect: () -> Unit = {},
+    onSyncSpotifyPlaylist: (Long) -> Unit = {},
     topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -197,11 +199,26 @@ fun PlaylistsScreen(
             }
         }
 
-        // Filter chips: All, Downloaded, Local, YouTube Music
+        // Filter chips: All, Downloaded, Local, YouTube Music + Quick Import Spotify
         LazyRow(
             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            item(key = "quick_spotify_import") {
+                LiquidGlassButton(
+                    onClick = onOpenSpotifyConnect,
+                    text = "Import Spotify",
+                    leadingIcon = VictusIcons.QueueMusic,
+                    leadingIconTint = Color(0xFF1DB954),
+                    textColor = Color(0xFF1DB954),
+                    accentColor = Color(0xFF1DB954),
+                    fontSize = 12.5.sp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    minHeight = 32.dp,
+                    useLiveBackdrop = false
+                )
+            }
             items(PlaylistFilter.values()) { filter ->
                 val isSelected = filter == selectedFilter
                 LiquidGlassChip(
@@ -579,19 +596,34 @@ fun PlaylistsScreen(
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ElectricPurple.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = VictusIcons.QueueMusic,
-                                contentDescription = null,
-                                tint = ElectricPurple,
-                                modifier = Modifier.size(24.dp)
+                        if (!playlist.thumbnailUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = com.victustune.player.data.coil.rememberThumbnailRequest(playlist.thumbnailUrl, sizePx = 144),
+                                contentDescription = playlist.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(DarkSurface)
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (playlist.isSpotifyLinked) Color(0xFF1DB954).copy(alpha = 0.2f)
+                                        else ElectricPurple.copy(alpha = 0.2f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = VictusIcons.QueueMusic,
+                                    contentDescription = null,
+                                    tint = if (playlist.isSpotifyLinked) Color(0xFF1DB954) else ElectricPurple,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.width(14.dp))
@@ -607,9 +639,13 @@ fun PlaylistsScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Local Only • ${playlist.trackCount} tracks",
+                                text = if (playlist.isSpotifyLinked) {
+                                    "Spotify Linked • ${playlist.trackCount} tracks"
+                                } else {
+                                    "Local Only • ${playlist.trackCount} tracks"
+                                },
                                 fontSize = 12.sp,
-                                color = TextSecondary
+                                color = if (playlist.isSpotifyLinked) Color(0xFF1DB954) else TextSecondary
                             )
                         }
 
@@ -645,6 +681,15 @@ fun PlaylistsScreen(
                                         }
                                     }
                                 )
+                                if (playlist.isSpotifyLinked) {
+                                    DropdownMenuItem(
+                                        text = { Text("Sync from Spotify", color = Color(0xFF1DB954)) },
+                                        onClick = {
+                                            showMenu = false
+                                            onSyncSpotifyPlaylist(playlist.id)
+                                        }
+                                    )
+                                }
                                 if (isSignedIn && onPromoteLocalPlaylistToYtm != null) {
                                     DropdownMenuItem(
                                         text = { Text("Sync to YT Music", color = VividCyan) },

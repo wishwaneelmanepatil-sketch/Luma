@@ -30,6 +30,9 @@ import com.victustune.player.data.lyrics.LyricsDao
 import com.victustune.player.data.lyrics.LyricsEntity
 import com.victustune.player.data.playlists.PendingPlaylistMutationDao
 import com.victustune.player.data.playlists.PendingPlaylistMutationEntity
+import com.victustune.player.data.spotify.SpotifyTrackMatchDao
+import com.victustune.player.data.spotify.SpotifyTrackMatchEntity
+import com.victustune.player.data.spotify.SpotifyUnmatchedTrackEntity
 
 @Database(
     entities = [
@@ -45,9 +48,11 @@ import com.victustune.player.data.playlists.PendingPlaylistMutationEntity
         DownloadedPlaylistEntity::class,
         DownloadedPlaylistTrackCrossRef::class,
         ListeningEventEntity::class,
-        PendingPlaylistMutationEntity::class
+        PendingPlaylistMutationEntity::class,
+        SpotifyTrackMatchEntity::class,
+        SpotifyUnmatchedTrackEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class VictusTuneDatabase : RoomDatabase() {
@@ -62,6 +67,7 @@ abstract class VictusTuneDatabase : RoomDatabase() {
     abstract fun downloadedPlaylistDao(): DownloadedPlaylistDao
     abstract fun listeningEventDao(): ListeningEventDao
     abstract fun pendingPlaylistMutationDao(): PendingPlaylistMutationDao
+    abstract fun spotifyTrackMatchDao(): SpotifyTrackMatchDao
 
     companion object {
         @Volatile
@@ -192,6 +198,57 @@ abstract class VictusTuneDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `spotifyPlaylistId` TEXT")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `spotifySourceUrl` TEXT")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `spotifySyncType` TEXT")
+                db.execSQL("ALTER TABLE `playlists` ADD COLUMN `spotifyLastSyncedAt` INTEGER")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_playlists_spotifyPlaylistId` ON `playlists` (`spotifyPlaylistId`)")
+
+                db.execSQL("ALTER TABLE `playlist_songs` ADD COLUMN `spotifyTrackId` TEXT")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `spotify_track_matches` (
+                        `spotifyTrackId` TEXT NOT NULL,
+                        `matchedVideoId` TEXT,
+                        `matchedTitle` TEXT,
+                        `matchedArtist` TEXT,
+                        `matchedDurationMs` INTEGER NOT NULL,
+                        `releaseYear` INTEGER,
+                        `matchedAt` INTEGER NOT NULL,
+                        `spotifyTitle` TEXT,
+                        `spotifyArtist` TEXT,
+                        `spotifyAlbum` TEXT,
+                        `spotifyDurationMs` INTEGER NOT NULL,
+                        `spotifyArtworkUrl` TEXT,
+                        PRIMARY KEY(`spotifyTrackId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_track_matches_matchedVideoId` ON `spotify_track_matches` (`matchedVideoId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `spotify_unmatched_tracks` (
+                        `playlistId` INTEGER NOT NULL,
+                        `spotifyTrackId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT,
+                        `durationMs` INTEGER NOT NULL,
+                        `artworkUrl` TEXT,
+                        `releaseYear` INTEGER,
+                        `position` INTEGER NOT NULL,
+                        PRIMARY KEY(`playlistId`, `spotifyTrackId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_spotify_unmatched_tracks_playlistId` ON `spotify_unmatched_tracks` (`playlistId`)")
+            }
+        }
+
         fun getInstance(context: Context): VictusTuneDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -204,7 +261,8 @@ abstract class VictusTuneDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .fallbackToDestructiveMigration()
                     .build()

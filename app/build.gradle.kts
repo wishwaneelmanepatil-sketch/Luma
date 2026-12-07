@@ -31,6 +31,10 @@ android {
         versionName = "1.1"
 
         buildConfigField("String", "META_APP_ID", "\"\"")
+        val spotifyClientId = (project.findProperty("SPOTIFY_CLIENT_ID") as? String)
+            ?: System.getenv("SPOTIFY_CLIENT_ID")
+            ?: ""
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${spotifyClientId.replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -110,6 +114,7 @@ dependencies {
     implementation(composeBom)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.browser)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

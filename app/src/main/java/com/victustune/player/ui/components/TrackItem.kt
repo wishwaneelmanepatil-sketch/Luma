@@ -40,6 +40,7 @@ fun TrackItem(
     onToggleDownload: (() -> Unit)? = null,
     onGoToAlbum: (() -> Unit)? = null,
     onGoToArtist: (() -> Unit)? = null,
+    onFixMatch: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -218,6 +219,15 @@ fun TrackItem(
                         onClick = {
                             showMenu = false
                             onGoToArtist()
+                        }
+                    )
+                }
+                if (onFixMatch != null) {
+                    DropdownMenuItem(
+                        text = { Text("Fix Match", color = Color(0xFF1DB954)) },
+                        onClick = {
+                            showMenu = false
+                            onFixMatch()
                         }
                     )
                 }

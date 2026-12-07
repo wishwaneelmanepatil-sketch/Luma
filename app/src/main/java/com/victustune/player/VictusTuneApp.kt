@@ -25,6 +25,11 @@ import com.victustune.player.data.playlists.PlaylistSyncRepository
 import com.victustune.player.data.recap.RecapRepository
 import com.victustune.player.data.repository.PlaylistRepository
 import com.victustune.player.data.repository.StreamingRepository
+import com.victustune.player.data.spotify.SpotifyApiClient
+import com.victustune.player.data.spotify.SpotifyAuthManager
+import com.victustune.player.data.spotify.SpotifyLinkImporter
+import com.victustune.player.data.spotify.SpotifyPlaylistRepository
+import com.victustune.player.data.spotify.SpotifyTrackMatcher
 import com.victustune.player.playback.EqualizerController
 import com.victustune.player.playback.MusicController
 import com.victustune.player.playback.PlaybackService
@@ -171,6 +176,37 @@ class AppContainer(application: Application) {
         )
     }
 
+    val spotifyLinkImporter: SpotifyLinkImporter by lazy {
+        SpotifyLinkImporter(okHttpClient)
+    }
+
+    val spotifyAuthManager: SpotifyAuthManager by lazy {
+        SpotifyAuthManager(application, okHttpClient)
+    }
+
+    val spotifyApiClient: SpotifyApiClient by lazy {
+        SpotifyApiClient(okHttpClient, spotifyAuthManager)
+    }
+
+    val spotifyTrackMatcher: SpotifyTrackMatcher by lazy {
+        SpotifyTrackMatcher(innerTubeClient, database.spotifyTrackMatchDao())
+    }
+
+    val spotifyPlaylistRepository: SpotifyPlaylistRepository by lazy {
+        SpotifyPlaylistRepository(
+            linkImporter = spotifyLinkImporter,
+            authManager = spotifyAuthManager,
+            apiClient = spotifyApiClient,
+            trackMatcher = spotifyTrackMatcher,
+            spotifyMatchDao = database.spotifyTrackMatchDao(),
+            playlistDao = database.playlistDao(),
+            savedTrackDao = database.savedTrackDao(),
+            playlistSyncRepository = playlistSyncRepository,
+            innerTubeClient = innerTubeClient,
+            ytmAuthManager = authManager
+        )
+    }
+
     fun persistListeningEvent(event: com.victustune.player.data.local.recap.ListeningEventEntity) {
         appScope.launch(Dispatchers.IO) {
             try {
@@ -178,6 +214,7 @@ class AppContainer(application: Application) {
                 if (resolved.releaseYear == null) {
                     val cachedRemoteYear = if (!resolved.trackId.startsWith("local_") && !resolved.trackId.startsWith("archive_")) {
                         innerTubeClient.getCachedReleaseYear(resolved.trackId)
+                            ?: database.spotifyTrackMatchDao().getByMatchedVideoId(resolved.trackId)?.releaseYear
                     } else null
                     val localSongYear = if (resolved.trackId.startsWith("local_")) {
                         val songId = resolved.trackId.removePrefix("local_").toLongOrNull()

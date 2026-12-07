@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.shapes.Capsule
+import com.victustune.player.SpotifyDeepLinkRequest
 import com.victustune.player.VictusTuneApp
 import com.victustune.player.WidgetDeepLinkRequest
 import com.victustune.player.data.download.DownloadStatus
@@ -59,7 +60,11 @@ import com.victustune.player.ui.screens.nowplaying.NowPlayingSheet
 import com.victustune.player.ui.screens.nowplaying.QueueBottomSheet
 import com.victustune.player.ui.screens.recap.LumaRecapScreen
 import com.victustune.player.ui.screens.search.SearchScreen
+import com.victustune.player.ui.screens.spotify.FixMatchSheet
+import com.victustune.player.ui.screens.spotify.FixMatchTarget
+import com.victustune.player.ui.screens.spotify.SpotifyConnectSheet
 import com.victustune.player.ui.theme.*
+import kotlinx.coroutines.launch
 import com.victustune.player.ui.viewmodel.ExportTarget
 import com.victustune.player.ui.viewmodel.ImportDialogState
 import com.victustune.player.ui.viewmodel.PlayerViewModel
@@ -99,6 +104,8 @@ fun MainScreen(
     viewModel: PlayerViewModel,
     widgetDeepLinkRequest: WidgetDeepLinkRequest? = null,
     onConsumeWidgetDeepLink: () -> Unit = {},
+    spotifyDeepLinkRequest: SpotifyDeepLinkRequest? = null,
+    onConsumeSpotifyDeepLink: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -155,6 +162,16 @@ fun MainScreen(
     val isRecapDemoMode by viewModel.isRecapDemoMode.collectAsStateWithLifecycle()
     val recapPreviewMinutes by viewModel.recapPreviewMinutes.collectAsStateWithLifecycle()
     val recapTotalEventCount by viewModel.recapTotalEventCount.collectAsStateWithLifecycle()
+
+    val spotifyAuthState by viewModel.spotifyAuthState.collectAsStateWithLifecycle()
+    val spotifyClientId by viewModel.spotifyClientId.collectAsStateWithLifecycle()
+    val spotifyPreviewState by viewModel.spotifyPreviewState.collectAsStateWithLifecycle()
+    val spotifyAccountPlaylistsState by viewModel.spotifyAccountPlaylistsState.collectAsStateWithLifecycle()
+    val spotifyImportState by viewModel.spotifyImportState.collectAsStateWithLifecycle()
+    val syncingSpotifyPlaylistIds by viewModel.syncingSpotifyPlaylistIds.collectAsStateWithLifecycle()
+
+    val uiScope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -264,6 +281,20 @@ fun MainScreen(
     // Add to playlist picker dialog state
     var songToAddToPlaylist by remember { mutableStateOf<Song?>(null) }
 
+    // Spotify Connect & Fix Match sheet states
+    var isSpotifyConnectSheetOpen by remember { mutableStateOf(false) }
+    var spotifySheetInitialTab by remember { mutableIntStateOf(0) }
+    var spotifySheetInitialUrl by remember { mutableStateOf("") }
+    var fixMatchTarget by remember { mutableStateOf<FixMatchTarget?>(null) }
+
+    LaunchedEffect(spotifyDeepLinkRequest?.nonce) {
+        val req = spotifyDeepLinkRequest ?: return@LaunchedEffect
+        spotifySheetInitialTab = if (req.openAccountTab) 1 else 0
+        spotifySheetInitialUrl = req.sharedUrl.orEmpty()
+        isSpotifyConnectSheetOpen = true
+        onConsumeSpotifyDeepLink()
+    }
+
     fun navigateTo(subScreen: SubScreen) {
         if (subScreen is SubScreen.Main) {
             backStack.clear()
@@ -289,7 +320,9 @@ fun MainScreen(
             isSleepTimerOpen ||
             isQueueOpen ||
             importDialogState !is ImportDialogState.Idle ||
-            exportTarget != null
+            exportTarget != null ||
+            isSpotifyConnectSheetOpen ||
+            fixMatchTarget != null
 
     BackHandler(enabled = songToAddToPlaylist != null) {
         songToAddToPlaylist = null
@@ -575,6 +608,12 @@ fun MainScreen(
                                 onExportFavorites = { exportTarget = ExportTarget.Favorites },
                                 onExportDownloads = { exportTarget = ExportTarget.Downloads },
                                 onExportRemotePlaylist = { exportTarget = ExportTarget.RemotePlaylistTarget(it) },
+                                onOpenSpotifyConnect = {
+                                    spotifySheetInitialTab = 0
+                                    spotifySheetInitialUrl = ""
+                                    isSpotifyConnectSheetOpen = true
+                                },
+                                onSyncSpotifyPlaylist = { plId -> viewModel.syncSpotifyPlaylist(plId) },
                                 topContentPadding = mainTopPadding
                             )
                             MainTab.DOWNLOADS -> DownloadsScreen(
@@ -752,6 +791,23 @@ fun MainScreen(
                             onImportPlaylist = { launchImportPicker() },
                             onExportFavorites = { exportTarget = ExportTarget.Favorites },
                             onExportDownloads = { exportTarget = ExportTarget.Downloads },
+                            spotifyAuthState = spotifyAuthState,
+                            spotifyClientId = spotifyClientId,
+                            spotifyRedirectUri = viewModel.spotifyRedirectUri,
+                            onSaveSpotifyClientId = { viewModel.saveSpotifyClientId(it) },
+                            onOpenSpotifyConnectLink = {
+                                spotifySheetInitialTab = 0
+                                spotifySheetInitialUrl = ""
+                                isSpotifyConnectSheetOpen = true
+                            },
+                            onOpenSpotifyAccountTab = {
+                                spotifySheetInitialTab = 1
+                                spotifySheetInitialUrl = ""
+                                isSpotifyConnectSheetOpen = true
+                            },
+                            onConnectSpotifyAccount = { viewModel.connectSpotifyAccount(context) },
+                            onDisconnectSpotifyAccount = { viewModel.disconnectSpotifyAccount() },
+                            onShowToastMessage = { msg -> viewModel.emitMessage(msg) },
                             recapPreviewMinutes = recapPreviewMinutes,
                             recapTotalEventsCount = recapTotalEventCount,
                             recapListeningAge = recapData.listeningAge.takeIf { it.isEligible }?.listeningAge,
@@ -864,6 +920,11 @@ fun MainScreen(
                         }
                         val plSongs by playlistSongsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
+                        val unmatchedSpotifyFlow = remember(sub.playlist.id) {
+                            viewModel.observeUnmatchedSpotifyTracks(sub.playlist.id)
+                        }
+                        val unmatchedSpotifyTracks by unmatchedSpotifyFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+
                         LaunchedEffect(sub.playlist.id, activePlaylist.isSyncedWithYtm, isOnline) {
                             if (activePlaylist.isSyncedWithYtm && isOnline) {
                                 viewModel.syncSinglePlaylist(sub.playlist.id)
@@ -938,6 +999,32 @@ fun MainScreen(
                             },
                             onDeletePlaylist = { deleteFromYtm ->
                                 viewModel.deletePlaylist(activePlaylist.id, deleteFromYtm)
+                            },
+                            isSpotifySyncing = activePlaylist.id in syncingSpotifyPlaylistIds,
+                            unmatchedSpotifyTracks = unmatchedSpotifyTracks,
+                            onSyncFromSpotify = { viewModel.syncSpotifyPlaylist(activePlaylist.id) },
+                            onFixMatchSong = { song ->
+                                uiScope.launch {
+                                    val info = viewModel.getSpotifyMatchInfo(activePlaylist.id, song)
+                                    fixMatchTarget = FixMatchTarget(
+                                        playlistId = activePlaylist.id,
+                                        oldSong = song,
+                                        spotifyTrackId = info?.spotifyTrackId,
+                                        originalTitle = info?.spotifyTitle?.takeIf { it.isNotBlank() } ?: song.title,
+                                        originalArtist = info?.spotifyArtist?.takeIf { it.isNotBlank() } ?: song.artist,
+                                        originalDurationMs = info?.spotifyDurationMs?.takeIf { it > 0L } ?: song.durationMs
+                                    )
+                                }
+                            },
+                            onFixMatchUnmatched = { unmatched ->
+                                fixMatchTarget = FixMatchTarget(
+                                    playlistId = activePlaylist.id,
+                                    oldSong = null,
+                                    spotifyTrackId = unmatched.spotifyTrackId,
+                                    originalTitle = unmatched.title,
+                                    originalArtist = unmatched.artist,
+                                    originalDurationMs = unmatched.durationMs
+                                )
                             },
                             modifier = Modifier.statusBarsPadding()
                         )
@@ -1503,6 +1590,67 @@ fun MainScreen(
                     launchExportCreateDocument(target, format)
                 },
                 onDismiss = { exportTarget = null }
+            )
+        }
+
+        // Spotify Connect & Playlist Import Sheet
+        if (isSpotifyConnectSheetOpen) {
+            SpotifyConnectSheet(
+                initialTab = spotifySheetInitialTab,
+                initialLinkText = spotifySheetInitialUrl,
+                previewState = spotifyPreviewState,
+                accountPlaylistsState = spotifyAccountPlaylistsState,
+                importState = spotifyImportState,
+                spotifyAuthState = spotifyAuthState,
+                configuredClientId = spotifyClientId,
+                redirectUri = viewModel.spotifyRedirectUri,
+                isYtmSignedIn = authState is AuthState.LoggedIn,
+                existingPlaylists = playlists,
+                onLoadLinkPreview = { viewModel.loadSpotifyLinkPreview(it) },
+                onClearPreview = { viewModel.clearSpotifyPreview() },
+                onStartLinkImport = { data, name, syncYtm ->
+                    viewModel.startSpotifyImportFromPreview(data, name, syncYtm)
+                },
+                onImportAccountPlaylist = { summary, syncYtm ->
+                    viewModel.importSpotifyAccountPlaylist(summary, syncYtm)
+                },
+                onCancelImport = { viewModel.cancelSpotifyImport() },
+                onResetImportState = { viewModel.resetSpotifyImportState() },
+                onSaveClientId = { viewModel.saveSpotifyClientId(it) },
+                onConnectSpotify = { ctx -> viewModel.connectSpotifyAccount(ctx) },
+                onRefreshAccountPlaylists = { viewModel.refreshSpotifyAccountPlaylists() },
+                onDisconnectSpotify = { viewModel.disconnectSpotifyAccount() },
+                onLaunchCsvImport = { launchImportPicker() },
+                onOpenImportedPlaylist = { playlist ->
+                    currentTab = MainTab.PLAYLISTS
+                    navigateTo(SubScreen.PlaylistDetail(playlist))
+                },
+                onShowMessage = { msg -> viewModel.emitMessage(msg) },
+                onDismiss = {
+                    isSpotifyConnectSheetOpen = false
+                    spotifySheetInitialUrl = ""
+                }
+            )
+        }
+
+        // Manual "Fix Match" Sheet for Spotify Tracks
+        fixMatchTarget?.let { target ->
+            FixMatchSheet(
+                target = target,
+                onSearchCandidates = { q -> viewModel.searchYtmForFixMatch(q) },
+                onSelectCandidate = { selected ->
+                    viewModel.fixSpotifyTrackMatch(
+                        playlistId = target.playlistId,
+                        oldSong = target.oldSong,
+                        spotifyTrackId = target.spotifyTrackId,
+                        spotifyTitle = target.originalTitle,
+                        spotifyArtist = target.originalArtist,
+                        spotifyDurationMs = target.originalDurationMs,
+                        newTrack = selected
+                    )
+                    fixMatchTarget = null
+                },
+                onDismiss = { fixMatchTarget = null }
             )
         }
 

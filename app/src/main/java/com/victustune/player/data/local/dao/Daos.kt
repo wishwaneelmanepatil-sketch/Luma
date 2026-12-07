@@ -31,6 +31,20 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists WHERE remotePlaylistId = :remoteId LIMIT 1")
     suspend fun getPlaylistByRemoteIdSync(remoteId: String): PlaylistEntity?
 
+    @Query("SELECT * FROM playlists WHERE spotifyPlaylistId = :spotifyPlaylistId LIMIT 1")
+    suspend fun getPlaylistBySpotifyIdSync(spotifyPlaylistId: String): PlaylistEntity?
+
+    @Query("UPDATE playlists SET spotifyPlaylistId = :spotifyPlaylistId, spotifySourceUrl = :spotifySourceUrl, spotifySyncType = :spotifySyncType, spotifyLastSyncedAt = :spotifyLastSyncedAt, thumbnailUrl = COALESCE(:thumbnailUrl, thumbnailUrl), author = COALESCE(:author, author) WHERE id = :id")
+    suspend fun updateSpotifyMetadata(
+        id: Long,
+        spotifyPlaylistId: String?,
+        spotifySourceUrl: String?,
+        spotifySyncType: String?,
+        spotifyLastSyncedAt: Long?,
+        thumbnailUrl: String?,
+        author: String?
+    )
+
     @Query("SELECT * FROM playlists WHERE isSyncedWithYtm = 1")
     suspend fun getAllSyncedPlaylistsSync(): List<PlaylistEntity>
 

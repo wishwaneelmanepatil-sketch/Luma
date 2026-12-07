@@ -24,6 +24,12 @@ data class WidgetDeepLinkRequest(
     val openLyrics: Boolean
 )
 
+data class SpotifyDeepLinkRequest(
+    val nonce: Long,
+    val sharedUrl: String? = null,
+    val openAccountTab: Boolean = false
+)
+
 class MainActivity : ComponentActivity() {
 
     companion object {
@@ -32,6 +38,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var widgetDeepLinkRequest by mutableStateOf<WidgetDeepLinkRequest?>(null)
+    private var spotifyDeepLinkRequest by mutableStateOf<SpotifyDeepLinkRequest?>(null)
 
     private val viewModel: PlayerViewModel by viewModels {
         PlayerViewModel.factory(application as VictusTuneApp)
@@ -51,6 +58,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         handleWidgetDeepLinkIntent(intent)
+        handleSpotifyIntent(intent)
         checkAndRequestPermissions()
 
         setContent {
@@ -58,7 +66,9 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     viewModel = viewModel,
                     widgetDeepLinkRequest = widgetDeepLinkRequest,
-                    onConsumeWidgetDeepLink = { widgetDeepLinkRequest = null }
+                    onConsumeWidgetDeepLink = { widgetDeepLinkRequest = null },
+                    spotifyDeepLinkRequest = spotifyDeepLinkRequest,
+                    onConsumeSpotifyDeepLink = { spotifyDeepLinkRequest = null }
                 )
             }
         }
@@ -68,6 +78,38 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleWidgetDeepLinkIntent(intent)
+        handleSpotifyIntent(intent)
+    }
+
+    private fun handleSpotifyIntent(intent: Intent?) {
+        if (intent == null) return
+        val dataUri = intent.data
+        if (dataUri != null && viewModel.isSpotifyAuthRedirectUri(dataUri)) {
+            viewModel.handleSpotifyAuthRedirect(dataUri)
+            spotifyDeepLinkRequest = SpotifyDeepLinkRequest(
+                nonce = System.nanoTime(),
+                openAccountTab = true
+            )
+            intent.data = null
+            return
+        }
+
+        val sharedText = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> dataUri?.toString()
+            else -> null
+        }
+        val extracted = viewModel.extractSpotifyShareInput(sharedText)
+        if (!extracted.isNullOrBlank()) {
+            spotifyDeepLinkRequest = SpotifyDeepLinkRequest(
+                nonce = System.nanoTime(),
+                sharedUrl = extracted,
+                openAccountTab = false
+            )
+            if (intent.action == Intent.ACTION_SEND) {
+                intent.removeExtra(Intent.EXTRA_TEXT)
+            }
+        }
     }
 
     private fun handleWidgetDeepLinkIntent(intent: Intent?) {

@@ -1,5 +1,6 @@
 package com.victustune.player.ui.viewmodel
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -30,6 +31,16 @@ import com.victustune.player.data.recap.RecapTimeframe
 import com.victustune.player.data.recap.RecapTrackStat
 import com.victustune.player.data.repository.PlaylistRepository
 import com.victustune.player.data.repository.StreamingRepository
+import com.victustune.player.data.spotify.SpotifyAccountPlaylistSummary
+import com.victustune.player.data.spotify.SpotifyApiClient
+import com.victustune.player.data.spotify.SpotifyAuthManager
+import com.victustune.player.data.spotify.SpotifyAuthState
+import com.victustune.player.data.spotify.SpotifyImportState
+import com.victustune.player.data.spotify.SpotifyLinkImporter
+import com.victustune.player.data.spotify.SpotifyPlaylistData
+import com.victustune.player.data.spotify.SpotifyPlaylistRepository
+import com.victustune.player.data.spotify.SpotifyTrackMatchEntity
+import com.victustune.player.data.spotify.SpotifyUnmatchedTrackEntity
 import com.victustune.player.data.transfer.ExportFormat
 import com.victustune.player.data.transfer.ImportProgress
 import com.victustune.player.data.transfer.PlaylistExporter
@@ -78,6 +89,20 @@ data class ActionSnackbarRequest(
     val onDismissed: (() -> Unit)? = null
 )
 
+sealed class SpotifyPreviewUiState {
+    object Idle : SpotifyPreviewUiState()
+    object Loading : SpotifyPreviewUiState()
+    data class Loaded(val data: SpotifyPlaylistData) : SpotifyPreviewUiState()
+    data class Error(val message: String) : SpotifyPreviewUiState()
+}
+
+sealed class SpotifyAccountPlaylistsUiState {
+    object Idle : SpotifyAccountPlaylistsUiState()
+    object Loading : SpotifyAccountPlaylistsUiState()
+    data class Loaded(val playlists: List<SpotifyAccountPlaylistSummary>) : SpotifyAccountPlaylistsUiState()
+    data class Error(val message: String) : SpotifyAccountPlaylistsUiState()
+}
+
 class PlayerViewModel(
     private val audioRepository: AudioRepository,
     private val playlistRepository: PlaylistRepository,
@@ -94,7 +119,11 @@ class PlayerViewModel(
     private val playlistExporter: PlaylistExporter,
     private val spatialAudioController: SpatialAudioController,
     private val eqAudioController: EqAudioController,
-    private val recapRepository: RecapRepository
+    private val recapRepository: RecapRepository,
+    private val spotifyLinkImporter: SpotifyLinkImporter,
+    private val spotifyAuthManager: SpotifyAuthManager,
+    private val spotifyApiClient: SpotifyApiClient,
+    private val spotifyPlaylistRepository: SpotifyPlaylistRepository
 ) : ViewModel() {
 
     // Luma Recap state
@@ -302,6 +331,27 @@ class PlayerViewModel(
 
     private val _lyricsState = MutableStateFlow<LyricsResult>(LyricsResult.Idle)
     val lyricsState: StateFlow<LyricsResult> = _lyricsState.asStateFlow()
+
+    // Spotify Connect & Import State
+    val spotifyAuthState: StateFlow<SpotifyAuthState> = spotifyAuthManager.authState
+    val spotifyClientId: StateFlow<String> = spotifyAuthManager.clientIdFlow
+    val spotifyRedirectUri: String = spotifyAuthManager.redirectUri
+
+    private val _spotifyPreviewState = MutableStateFlow<SpotifyPreviewUiState>(SpotifyPreviewUiState.Idle)
+    val spotifyPreviewState: StateFlow<SpotifyPreviewUiState> = _spotifyPreviewState.asStateFlow()
+
+    private val _spotifyAccountPlaylistsState =
+        MutableStateFlow<SpotifyAccountPlaylistsUiState>(SpotifyAccountPlaylistsUiState.Idle)
+    val spotifyAccountPlaylistsState: StateFlow<SpotifyAccountPlaylistsUiState> =
+        _spotifyAccountPlaylistsState.asStateFlow()
+
+    private val _spotifyImportState = MutableStateFlow<SpotifyImportState>(SpotifyImportState.Idle)
+    val spotifyImportState: StateFlow<SpotifyImportState> = _spotifyImportState.asStateFlow()
+
+    private val _syncingSpotifyPlaylistIds = MutableStateFlow<Set<Long>>(emptySet())
+    val syncingSpotifyPlaylistIds: StateFlow<Set<Long>> = _syncingSpotifyPlaylistIds.asStateFlow()
+
+    private var spotifyImportJob: Job? = null
 
     init {
         // Load lyrics whenever active song changes (skip favorite toggle updates via distinctUntilChangedBy { it?.id })
@@ -1151,6 +1201,250 @@ class PlayerViewModel(
         }
     }
 
+    // =========================================================================
+    // Spotify Playlist Connect, OAuth PKCE & Smart Track Matching
+    // =========================================================================
+
+    fun extractSpotifyShareInput(rawText: String?): String? =
+        spotifyLinkImporter.extractSpotifyInput(rawText)
+
+    fun isSpotifyAuthRedirectUri(uri: Uri?): Boolean =
+        spotifyAuthManager.isAuthRedirectUri(uri)
+
+    fun loadSpotifyLinkPreview(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            _spotifyPreviewState.value = SpotifyPreviewUiState.Error("Paste a Spotify playlist or album link.")
+            return
+        }
+        viewModelScope.launch {
+            _spotifyPreviewState.value = SpotifyPreviewUiState.Loading
+            val res = spotifyLinkImporter.importPublicLink(trimmed)
+            _spotifyPreviewState.value = res.fold(
+                onSuccess = { SpotifyPreviewUiState.Loaded(it) },
+                onFailure = { SpotifyPreviewUiState.Error(it.message ?: "Failed to load Spotify playlist.") }
+            )
+        }
+    }
+
+    fun clearSpotifyPreview() {
+        _spotifyPreviewState.value = SpotifyPreviewUiState.Idle
+    }
+
+    fun startSpotifyImportFromPreview(
+        playlistData: SpotifyPlaylistData,
+        customName: String,
+        alsoSyncToYtm: Boolean
+    ) {
+        spotifyImportJob?.cancel()
+        spotifyImportJob = viewModelScope.launch {
+            try {
+                spotifyPlaylistRepository.importSpotifyPlaylist(
+                    playlistData = playlistData,
+                    customName = customName.trim().ifEmpty { playlistData.title },
+                    syncType = Playlist.SPOTIFY_SYNC_LINK_IMPORT,
+                    alsoSyncToYtm = alsoSyncToYtm
+                ).collect { state ->
+                    _spotifyImportState.value = state
+                    if (state is SpotifyImportState.Completed) {
+                        _transferMessage.tryEmit(
+                            "Imported \"${state.playlist.name}\" (${state.matchedCount} matched)"
+                        )
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                _spotifyImportState.value = SpotifyImportState.Idle
+                throw ce
+            } catch (e: Exception) {
+                _spotifyImportState.value = SpotifyImportState.Error(
+                    e.message ?: "Spotify import failed."
+                )
+            }
+        }
+    }
+
+    fun importSpotifyAccountPlaylist(
+        summary: SpotifyAccountPlaylistSummary,
+        alsoSyncToYtm: Boolean
+    ) {
+        spotifyImportJob?.cancel()
+        spotifyImportJob = viewModelScope.launch {
+            try {
+                spotifyPlaylistRepository.importFromAccountSummary(
+                    summary = summary,
+                    alsoSyncToYtm = alsoSyncToYtm
+                ).collect { state ->
+                    _spotifyImportState.value = state
+                    if (state is SpotifyImportState.Completed) {
+                        val fallbackSuffix = if (state.usedPublicFallback) " (via public link)" else ""
+                        _transferMessage.tryEmit(
+                            "Synced \"${state.playlist.name}\"$fallbackSuffix · ${state.matchedCount} tracks"
+                        )
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                _spotifyImportState.value = SpotifyImportState.Idle
+                throw ce
+            } catch (e: Exception) {
+                _spotifyImportState.value = SpotifyImportState.Error(
+                    e.message ?: "Failed to import Spotify playlist."
+                )
+            }
+        }
+    }
+
+    fun syncSpotifyPlaylist(localPlaylistId: Long) {
+        viewModelScope.launch {
+            _syncingSpotifyPlaylistIds.update { it + localPlaylistId }
+            try {
+                spotifyPlaylistRepository.syncSpotifyPlaylist(localPlaylistId).collect { state ->
+                    when (state) {
+                        is SpotifyImportState.Completed -> {
+                            _transferMessage.tryEmit(
+                                "Synced \"${state.playlist.name}\" · ${state.matchedCount} tracks (${state.cachedCount} cached)"
+                            )
+                        }
+                        is SpotifyImportState.Error -> {
+                            _transferMessage.tryEmit(state.message)
+                        }
+                        else -> Unit
+                    }
+                }
+            } catch (e: Exception) {
+                _transferMessage.tryEmit(e.message ?: "Spotify sync failed.")
+            } finally {
+                _syncingSpotifyPlaylistIds.update { it - localPlaylistId }
+            }
+        }
+    }
+
+    fun cancelSpotifyImport() {
+        spotifyImportJob?.cancel()
+        spotifyImportJob = null
+        _spotifyImportState.value = SpotifyImportState.Idle
+    }
+
+    fun resetSpotifyImportState() {
+        _spotifyImportState.value = SpotifyImportState.Idle
+    }
+
+    fun saveSpotifyClientId(clientId: String) {
+        spotifyAuthManager.saveCustomClientId(clientId)
+    }
+
+    fun connectSpotifyAccount(context: Context) {
+        val result = spotifyAuthManager.startOAuthFlow(context)
+        if (result.isFailure) {
+            _transferMessage.tryEmit(
+                result.exceptionOrNull()?.message ?: "Unable to open Spotify login."
+            )
+        }
+    }
+
+    fun handleSpotifyAuthRedirect(uri: Uri) {
+        viewModelScope.launch {
+            val exchange = spotifyAuthManager.handleAuthRedirect(uri)
+            if (exchange.isFailure) {
+                _transferMessage.tryEmit(
+                    exchange.exceptionOrNull()?.message ?: "Spotify login failed."
+                )
+                return@launch
+            }
+            val userRes = spotifyApiClient.getCurrentUser()
+            if (userRes.isSuccess) {
+                val profile = userRes.getOrNull()
+                _transferMessage.tryEmit(
+                    "Connected to Spotify as ${profile?.displayName ?: "Spotify User"}"
+                )
+            } else {
+                _transferMessage.tryEmit("Connected to Spotify")
+            }
+            refreshSpotifyAccountPlaylists()
+        }
+    }
+
+    fun refreshSpotifyAccountPlaylists() {
+        if (!spotifyAuthManager.isConnected()) return
+        viewModelScope.launch {
+            _spotifyAccountPlaylistsState.value = SpotifyAccountPlaylistsUiState.Loading
+            if ((spotifyAuthState.value as? SpotifyAuthState.Connected)?.profile == null) {
+                spotifyApiClient.getCurrentUser()
+            }
+            val playlistsRes = spotifyApiClient.getUserPlaylists()
+            _spotifyAccountPlaylistsState.value = playlistsRes.fold(
+                onSuccess = { list ->
+                    val likedEntry = SpotifyAccountPlaylistSummary(
+                        id = SpotifyApiClient.LIKED_SONGS_PLAYLIST_ID,
+                        title = "Spotify Liked Songs",
+                        ownerName = (spotifyAuthState.value as? SpotifyAuthState.Connected)?.profile?.displayName,
+                        ownerId = null,
+                        trackCount = 0,
+                        artworkUrl = null,
+                        isOwned = true,
+                        isCollaborative = false,
+                        isPublic = false,
+                        externalUrl = "https://open.spotify.com/collection/tracks",
+                        isLikedSongs = true
+                    )
+                    SpotifyAccountPlaylistsUiState.Loaded(listOf(likedEntry) + list)
+                },
+                onFailure = { err ->
+                    SpotifyAccountPlaylistsUiState.Error(err.message ?: "Failed to fetch Spotify playlists.")
+                }
+            )
+        }
+    }
+
+    fun disconnectSpotifyAccount() {
+        spotifyAuthManager.disconnect()
+        _spotifyAccountPlaylistsState.value = SpotifyAccountPlaylistsUiState.Idle
+        _transferMessage.tryEmit("Disconnected from Spotify")
+    }
+
+    fun observeUnmatchedSpotifyTracks(playlistId: Long): Flow<List<SpotifyUnmatchedTrackEntity>> =
+        spotifyPlaylistRepository.observeUnmatchedTracks(playlistId)
+
+    suspend fun getSpotifyMatchInfo(playlistId: Long, song: Song): SpotifyTrackMatchEntity? =
+        spotifyPlaylistRepository.getMatchInfoForSong(playlistId, song)
+
+    suspend fun searchYtmForFixMatch(query: String): List<RemoteTrack> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        return try {
+            val songs = streamingRepository.search(clean, SearchFilter.SONGS).tracks
+            if (songs.isNotEmpty()) songs else streamingRepository.search(clean, SearchFilter.ALL).tracks
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun fixSpotifyTrackMatch(
+        playlistId: Long,
+        oldSong: Song?,
+        spotifyTrackId: String?,
+        spotifyTitle: String?,
+        spotifyArtist: String?,
+        spotifyDurationMs: Long,
+        newTrack: RemoteTrack
+    ) {
+        viewModelScope.launch {
+            val res = spotifyPlaylistRepository.fixTrackMatch(
+                localPlaylistId = playlistId,
+                oldSong = oldSong,
+                spotifyTrackId = spotifyTrackId,
+                spotifyFallbackTitle = spotifyTitle,
+                spotifyFallbackArtist = spotifyArtist,
+                spotifyFallbackDurationMs = spotifyDurationMs,
+                newTrack = newTrack
+            )
+            if (res.isSuccess) {
+                _transferMessage.tryEmit("Matched to \"${newTrack.title}\"")
+            } else {
+                _transferMessage.tryEmit(res.exceptionOrNull()?.message ?: "Failed to update match")
+            }
+        }
+    }
+
     companion object {
         fun factory(app: VictusTuneApp): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -1172,7 +1466,11 @@ class PlayerViewModel(
                     playlistExporter = container.playlistExporter,
                     spatialAudioController = container.spatialAudioController,
                     eqAudioController = container.eqAudioController,
-                    recapRepository = container.recapRepository
+                    recapRepository = container.recapRepository,
+                    spotifyLinkImporter = container.spotifyLinkImporter,
+                    spotifyAuthManager = container.spotifyAuthManager,
+                    spotifyApiClient = container.spotifyApiClient,
+                    spotifyPlaylistRepository = container.spotifyPlaylistRepository
                 ) as T
             }
         }

@@ -35,13 +35,22 @@ data class Playlist(
     val lastSyncedAt: Long? = null,
     val syncStatus: String = "LOCAL_ONLY",
     val thumbnailUrl: String? = null,
-    val author: String? = null
+    val author: String? = null,
+    val spotifyPlaylistId: String? = null,
+    val spotifySourceUrl: String? = null,
+    val spotifySyncType: String? = null,
+    val spotifyLastSyncedAt: Long? = null
 ) {
+    val isSpotifyLinked: Boolean
+        get() = !spotifyPlaylistId.isNullOrBlank() || !spotifySyncType.isNullOrBlank()
+
     companion object {
         const val SYNC_STATUS_SYNCED = "SYNCED"
         const val SYNC_STATUS_PENDING = "PENDING"
         const val SYNC_STATUS_SYNCING = "SYNCING"
         const val SYNC_STATUS_ERROR = "ERROR"
         const val SYNC_STATUS_LOCAL_ONLY = "LOCAL_ONLY"
+        const val SPOTIFY_SYNC_LINK_IMPORT = "LINK_IMPORT"
+        const val SPOTIFY_SYNC_ACCOUNT = "ACCOUNT_SYNC"
     }
 }
