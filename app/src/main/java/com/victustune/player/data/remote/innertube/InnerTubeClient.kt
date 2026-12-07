@@ -1,5 +1,6 @@
 package com.victustune.player.data.remote.innertube
 
+import android.util.Log
 import com.victustune.player.data.auth.AuthManager
 import com.victustune.player.data.lyrics.LyricsResult
 import com.victustune.player.data.model.BrowseResult
@@ -278,7 +279,15 @@ class InnerTubeClient(
 
         val bodyString = response.body?.string() ?: "{}"
         val parsedJson = json.parseToJsonElement(bodyString).jsonObject
-        return InnerTubeParser.parseBrowse(parsedJson, browseId)
+        return if (InnerTubeParser.isPlaylistBrowseId(browseId)) {
+            InnerTubeParser.parsePlaylistBrowse(
+                json = parsedJson,
+                playlistIdHint = browseId,
+                isContinuation = continuation != null
+            )
+        } else {
+            InnerTubeParser.parseBrowse(parsedJson, browseId)
+        }
     }
 
     suspend fun getHomeFeed(): BrowseResult {
@@ -535,7 +544,13 @@ class InnerTubeClient(
                 }
                 val bodyString = response.body?.string() ?: "{}"
                 val parsedJson = json.parseToJsonElement(bodyString).jsonObject
-                SyncResult.Success(InnerTubeParser.parseBrowse(parsedJson, browseId))
+                SyncResult.Success(
+                    InnerTubeParser.parsePlaylistBrowse(
+                        json = parsedJson,
+                        playlistIdHint = browseId,
+                        isContinuation = continuation != null
+                    )
+                )
             }
         } catch (e: IOException) {
             SyncResult.NetworkOffline(e.message ?: "Network unavailable")
@@ -818,13 +833,19 @@ class InnerTubeClient(
 
     private suspend fun fetchAllPlaylistTracksSync(cleanPlaylistId: String): SyncResult<List<RemoteTrack>> {
         val tracks = mutableListOf<RemoteTrack>()
+        val seenTokens = mutableSetOf<String>()
         var continuation: String? = null
         var pages = 0
         do {
             when (val res = browsePlaylistSync(cleanPlaylistId, continuation)) {
                 is SyncResult.Success -> {
                     tracks.addAll(res.data.tracks)
-                    continuation = res.data.continuationToken
+                    val nextToken = res.data.continuationToken?.takeIf { it.isNotBlank() }
+                    continuation = if (nextToken != null && seenTokens.add(nextToken)) {
+                        nextToken
+                    } else {
+                        null
+                    }
                     pages++
                 }
                 is SyncResult.AuthExpired -> return res
@@ -832,6 +853,12 @@ class InnerTubeClient(
                 is SyncResult.ServerError -> return res
             }
         } while (!continuation.isNullOrBlank() && pages < 20)
+        runCatching {
+            Log.d(
+                "YtmPlaylistSync",
+                "fetchAllPlaylistTracksSync playlistId=$cleanPlaylistId pages=$pages totalTracks=${tracks.size}"
+            )
+        }
         return SyncResult.Success(tracks)
     }
 

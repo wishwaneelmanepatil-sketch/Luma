@@ -131,12 +131,14 @@ class PlaylistDownloadManager(
             preloadedTracks
         } else {
             val collected = mutableListOf<RemoteTrack>()
+            val seenTokens = mutableSetOf<String>()
             var token: String? = null
             var pages = 0
             do {
                 val (pageTracks, nextToken) = streamingRepository.getPlaylistTracks(playlist.browseId, token)
                 collected.addAll(pageTracks)
-                token = nextToken
+                val cleanNext = nextToken?.takeIf { it.isNotBlank() }
+                token = if (cleanNext != null && seenTokens.add(cleanNext)) cleanNext else null
                 pages++
             } while (!token.isNullOrBlank() && pages < 15)
             collected

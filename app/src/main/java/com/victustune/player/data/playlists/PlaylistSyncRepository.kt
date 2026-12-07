@@ -1,5 +1,6 @@
 package com.victustune.player.data.playlists
 
+import android.util.Log
 import com.victustune.player.data.auth.AuthManager
 import com.victustune.player.data.download.NetworkMonitor
 import com.victustune.player.data.local.dao.PlaylistDao
@@ -871,8 +872,78 @@ class PlaylistSyncRepository(
         }
     }
 
+    private fun logSyncDebug(message: String) {
+        runCatching { Log.d("YtmPlaylistSync", message) }
+    }
+
+    private suspend fun pruneInvalidPendingMutationsLocked() {
+        val validActions = setOf(
+            PendingPlaylistMutationEntity.ACTION_CREATE,
+            PendingPlaylistMutationEntity.ACTION_RENAME_EDIT,
+            PendingPlaylistMutationEntity.ACTION_ADD_TRACK,
+            PendingPlaylistMutationEntity.ACTION_REMOVE_TRACK,
+            PendingPlaylistMutationEntity.ACTION_MOVE_TRACK,
+            PendingPlaylistMutationEntity.ACTION_DELETE
+        )
+        val pending = mutationDao.getAllPendingOrdered()
+        for (mutation in pending) {
+            if (mutation.actionType !in validActions) {
+                mutationDao.deleteById(mutation.id)
+                continue
+            }
+            val playlist = playlistDao.getPlaylistByIdSync(mutation.localPlaylistId)
+            if (mutation.actionType != PendingPlaylistMutationEntity.ACTION_DELETE) {
+                if (playlist == null || (!playlist.isSyncedWithYtm && mutation.actionType != PendingPlaylistMutationEntity.ACTION_CREATE)) {
+                    mutationDao.deleteById(mutation.id)
+                    continue
+                }
+                if (!playlist.isEditable) {
+                    mutationDao.deleteById(mutation.id)
+                    continue
+                }
+            }
+            val payloadValid = when (mutation.actionType) {
+                PendingPlaylistMutationEntity.ACTION_CREATE -> {
+                    val payload = runCatching {
+                        json.decodeFromString<CreatePlaylistPayload>(mutation.payloadJson)
+                    }.getOrNull()
+                    payload != null && payload.title.isNotBlank()
+                }
+                PendingPlaylistMutationEntity.ACTION_RENAME_EDIT -> {
+                    runCatching {
+                        json.decodeFromString<RenameEditPlaylistPayload>(mutation.payloadJson)
+                    }.getOrNull() != null
+                }
+                PendingPlaylistMutationEntity.ACTION_ADD_TRACK -> {
+                    val payload = runCatching {
+                        json.decodeFromString<AddTrackPayload>(mutation.payloadJson)
+                    }.getOrNull()
+                    payload != null && payload.videoId.isNotBlank()
+                }
+                PendingPlaylistMutationEntity.ACTION_REMOVE_TRACK -> {
+                    val payload = runCatching {
+                        json.decodeFromString<RemoveTrackPayload>(mutation.payloadJson)
+                    }.getOrNull()
+                    payload != null && payload.videoId.isNotBlank()
+                }
+                PendingPlaylistMutationEntity.ACTION_MOVE_TRACK -> {
+                    val payload = runCatching {
+                        json.decodeFromString<MoveTrackPayload>(mutation.payloadJson)
+                    }.getOrNull()
+                    payload != null && payload.videoId.isNotBlank()
+                }
+                PendingPlaylistMutationEntity.ACTION_DELETE -> true
+                else -> false
+            }
+            if (!payloadValid) {
+                mutationDao.deleteById(mutation.id)
+            }
+        }
+    }
+
     private suspend fun flushPendingMutationsLocked(): Boolean {
         if (!authManager.isLoggedIn() || !networkMonitor.isOnline.value) return false
+        pruneInvalidPendingMutationsLocked()
         val pending = mutationDao.getAllPendingOrdered()
         if (pending.isEmpty()) return true
 
@@ -1071,6 +1142,7 @@ class PlaylistSyncRepository(
 
                 // Step 2: Fetch all user playlists across continuation pages (>25 playlists)
                 val collected = mutableListOf<RemotePlaylist>()
+                val seenTokens = mutableSetOf<String>()
                 var continuation: String? = null
                 var pageCount = 0
                 var completedAllPages = true
@@ -1079,7 +1151,12 @@ class PlaylistSyncRepository(
                     when (val pageRes = innerTubeClient.getUserPlaylistsSync(continuation)) {
                         is SyncResult.Success -> {
                             collected.addAll(pageRes.data.first)
-                            continuation = pageRes.data.second
+                            val nextToken = pageRes.data.second?.takeIf { it.isNotBlank() }
+                            continuation = if (nextToken != null && seenTokens.add(nextToken)) {
+                                nextToken
+                            } else {
+                                null
+                            }
                             pageCount++
                         }
                         is SyncResult.AuthExpired -> {
@@ -1225,8 +1302,10 @@ class PlaylistSyncRepository(
                 playlistDao.updateSyncStatus(playlistId, Playlist.SYNC_STATUS_SYNCING)
 
                 val allTracks = mutableListOf<RemoteTrack>()
+                val seenTokens = mutableSetOf<String>()
                 var continuation: String? = null
                 var pages = 0
+                var page1TrackCount = 0
                 var headerTitle: String? = null
                 var headerDescription: String? = null
                 var headerThumb: String? = null
@@ -1238,6 +1317,7 @@ class PlaylistSyncRepository(
                         is SyncResult.Success -> {
                             val data = pageRes.data
                             if (pages == 0) {
+                                page1TrackCount = data.tracks.size
                                 headerTitle = data.title
                                 headerDescription = data.description
                                 headerThumb = data.headerThumbnailUrl
@@ -1249,7 +1329,12 @@ class PlaylistSyncRepository(
                                 data.privacyStatus?.let { headerPrivacy = it }
                             }
                             allTracks.addAll(data.tracks)
-                            continuation = data.continuationToken
+                            val nextToken = data.continuationToken?.takeIf { it.isNotBlank() }
+                            continuation = if (nextToken != null && seenTokens.add(nextToken)) {
+                                nextToken
+                            } else {
+                                null
+                            }
                             pages++
                         }
                         is SyncResult.AuthExpired -> {
@@ -1300,6 +1385,12 @@ class PlaylistSyncRepository(
                     syncStatus = Playlist.SYNC_STATUS_SYNCED
                 )
 
+                logSyncDebug(
+                    "Reconciled playlistId=$playlistId remoteId=$remoteId " +
+                        "page1Tracks=$page1TrackCount continuationPages=${(pages - 1).coerceAtLeast(0)} " +
+                        "finalRoomTracks=${crossRefs.size}"
+                )
+
                 SyncResult.Success(Unit)
             }
         } finally {
@@ -1319,13 +1410,19 @@ class PlaylistSyncRepository(
 
     private suspend fun refreshSetVideoIdsFromRemote(localPlaylistId: Long, remoteId: String) {
         val remoteTracks = mutableListOf<RemoteTrack>()
+        val seenTokens = mutableSetOf<String>()
         var continuation: String? = null
         var pages = 0
         do {
             val res = innerTubeClient.browsePlaylistSync(remoteId, continuation)
             if (res is SyncResult.Success) {
                 remoteTracks.addAll(res.data.tracks)
-                continuation = res.data.continuationToken
+                val nextToken = res.data.continuationToken?.takeIf { it.isNotBlank() }
+                continuation = if (nextToken != null && seenTokens.add(nextToken)) {
+                    nextToken
+                } else {
+                    null
+                }
                 pages++
             } else {
                 break

@@ -1,5 +1,6 @@
 package com.victustune.player.data.remote.innertube
 
+import android.util.Log
 import com.victustune.player.data.lyrics.LyricsResult
 import com.victustune.player.data.lyrics.TimedLyricLine
 import com.victustune.player.data.model.*
@@ -89,7 +90,263 @@ object InnerTubeParser {
         )
     }
 
+    fun normalizePlaylistId(playlistId: String): String {
+        val trimmed = playlistId.trim()
+        return if (trimmed.startsWith("VL") && trimmed.length > 2) {
+            trimmed.removePrefix("VL")
+        } else {
+            trimmed
+        }
+    }
+
+    fun isPlaylistBrowseId(browseId: String?): Boolean {
+        if (browseId.isNullOrBlank()) return false
+        val trimmed = browseId.trim()
+        return trimmed.startsWith("VL") ||
+            trimmed.startsWith("PL") ||
+            trimmed == "LM"
+    }
+
+    private fun logSyncDebug(message: String) {
+        runCatching { Log.d("YtmPlaylistSync", message) }
+    }
+
     fun parseBrowse(json: JsonObject, browseIdHint: String? = null): BrowseResult {
+        if (isPlaylistBrowseId(browseIdHint)) {
+            return parsePlaylistBrowse(json, playlistIdHint = browseIdHint)
+        }
+        return parseGeneralBrowse(json, browseIdHint)
+    }
+
+    fun parsePlaylistBrowse(
+        json: JsonObject,
+        playlistIdHint: String? = null,
+        isContinuation: Boolean = false
+    ): BrowseResult {
+        val expectedCleanId = playlistIdHint?.let { normalizePlaylistId(it) }?.takeIf { it.isNotBlank() }
+        val contContents = json["continuationContents"]?.jsonObject
+        val receivedActions = json["onResponseReceivedActions"]?.jsonArray
+        val treatAsContinuation = isContinuation || contContents != null || receivedActions != null
+
+        if (treatAsContinuation) {
+            if (contContents != null) {
+                val shelfCont = contContents["musicPlaylistShelfContinuation"]?.jsonObject
+                if (shelfCont == null) {
+                    if (contContents.containsKey("sectionListContinuation")) {
+                        logSyncDebug(
+                            "Discarded sectionListContinuation (Suggestions/Related) for playlistId=$expectedCleanId"
+                        )
+                    } else {
+                        logSyncDebug(
+                            "Discarded non-playlist continuationContents keys=${contContents.keys} for playlistId=$expectedCleanId"
+                        )
+                    }
+                    return BrowseResult(tracks = emptyList(), continuationToken = null)
+                }
+
+                val shelfPlaylistId = shelfCont["playlistId"]?.jsonPrimitive?.contentOrNull
+                    ?.let { normalizePlaylistId(it) }
+                    ?.takeIf { it.isNotBlank() }
+                if (shelfPlaylistId != null && expectedCleanId != null && shelfPlaylistId != expectedCleanId) {
+                    logSyncDebug(
+                        "Discarded mismatched musicPlaylistShelfContinuation playlistId=$shelfPlaylistId expected=$expectedCleanId"
+                    )
+                    return BrowseResult(tracks = emptyList(), continuationToken = null)
+                }
+
+                val pageTracks = extractTracksFromPlaylistContents(shelfCont["contents"]?.jsonArray)
+                val nextToken = extractPlaylistShelfContinuationToken(shelfCont)
+                logSyncDebug(
+                    "Parsed playlist=$expectedCleanId shelf=musicPlaylistShelfContinuation " +
+                        "tracks=${pageTracks.size} hasNextContinuation=${nextToken != null}"
+                )
+                return BrowseResult(
+                    tracks = pageTracks.distinctBy { it.videoId },
+                    continuationToken = nextToken
+                )
+            }
+
+            if (receivedActions != null) {
+                val pageTracks = mutableListOf<RemoteTrack>()
+                var nextToken: String? = null
+                receivedActions.forEach { actionEl ->
+                    val appendAction = actionEl.jsonObject["appendContinuationItemsAction"]?.jsonObject
+                        ?: return@forEach
+                    val items = appendAction["continuationItems"]?.jsonArray ?: return@forEach
+                    pageTracks.addAll(extractTracksFromPlaylistContents(items))
+                    if (nextToken == null) {
+                        nextToken = extractContinuationItemToken(items)
+                    }
+                }
+                logSyncDebug(
+                    "Parsed playlist=$expectedCleanId shelf=appendContinuationItemsAction " +
+                        "tracks=${pageTracks.size} hasNextContinuation=${nextToken != null}"
+                )
+                return BrowseResult(
+                    tracks = pageTracks.distinctBy { it.videoId },
+                    continuationToken = nextToken
+                )
+            }
+
+            logSyncDebug("No playlist continuation data found for playlistId=$expectedCleanId")
+            return BrowseResult(tracks = emptyList(), continuationToken = null)
+        }
+
+        // Initial page 1 playlist browse: ONLY inspect musicPlaylistShelfRenderer inside
+        // twoColumnBrowseResultsRenderer or singleColumnBrowseResultsRenderer sectionListRenderer.contents.
+        var pageTitle = extractHeaderTitle(json)
+        val headerThumb = extractHeaderThumbnail(json)
+        val description = extractHeaderDescription(json)
+        val matchedShelf = findMatchingPlaylistShelfRenderer(json, expectedCleanId)
+        val (isEditable, privacyStatus) = extractPlaylistEditableInfo(
+            json = json,
+            browseIdHint = playlistIdHint,
+            playlistShelf = matchedShelf
+        )
+
+        val pageTracks = if (matchedShelf != null) {
+            extractTracksFromPlaylistContents(matchedShelf["contents"]?.jsonArray)
+        } else {
+            emptyList()
+        }
+        val continuationToken = if (matchedShelf != null) {
+            extractPlaylistShelfContinuationToken(matchedShelf)
+        } else {
+            null
+        }
+
+        if (pageTitle.isEmpty()) {
+            pageTitle = extractText(json["title"])
+        }
+
+        logSyncDebug(
+            "Parsed playlist=$expectedCleanId shelf=${if (matchedShelf != null) "musicPlaylistShelfRenderer" else "none"} " +
+                "editable=$isEditable page1Tracks=${pageTracks.size} hasContinuation=${continuationToken != null}"
+        )
+
+        return BrowseResult(
+            title = pageTitle.ifEmpty { null },
+            headerThumbnailUrl = headerThumb,
+            description = description.ifEmpty { null },
+            sections = emptyList(),
+            tracks = pageTracks.distinctBy { it.videoId },
+            continuationToken = continuationToken,
+            isEditable = isEditable,
+            privacyStatus = privacyStatus
+        )
+    }
+
+    private fun findMatchingPlaylistShelfRenderer(
+        json: JsonObject,
+        expectedCleanId: String?
+    ): JsonObject? {
+        val contentsObj = json["contents"]?.jsonObject ?: return null
+        val sectionContentArrays = mutableListOf<JsonArray>()
+
+        val twoCol = contentsObj["twoColumnBrowseResultsRenderer"]?.jsonObject
+        if (twoCol != null) {
+            twoCol["secondaryContents"]?.jsonObject
+                ?.get("sectionListRenderer")?.jsonObject
+                ?.get("contents")?.jsonArray
+                ?.let { sectionContentArrays.add(it) }
+
+            twoCol["tabs"]?.jsonArray?.forEach { tabEl ->
+                tabEl.jsonObject["tabRenderer"]?.jsonObject
+                    ?.get("content")?.jsonObject
+                    ?.get("sectionListRenderer")?.jsonObject
+                    ?.get("contents")?.jsonArray
+                    ?.let { sectionContentArrays.add(it) }
+            }
+        }
+
+        val singleCol = contentsObj["singleColumnBrowseResultsRenderer"]?.jsonObject
+        if (singleCol != null) {
+            singleCol["tabs"]?.jsonArray?.forEach { tabEl ->
+                tabEl.jsonObject["tabRenderer"]?.jsonObject
+                    ?.get("content")?.jsonObject
+                    ?.get("sectionListRenderer")?.jsonObject
+                    ?.get("contents")?.jsonArray
+                    ?.let { sectionContentArrays.add(it) }
+            }
+        }
+
+        val candidateShelves = mutableListOf<JsonObject>()
+        for (sectionContents in sectionContentArrays) {
+            for (element in sectionContents) {
+                val obj = element as? JsonObject ?: continue
+                obj["musicPlaylistShelfRenderer"]?.jsonObject?.let { candidateShelves.add(it) }
+                // Explicitly ignore musicShelfRenderer ("Suggestions") and musicCarouselShelfRenderer ("Related")
+                val itemSectionContents = obj["itemSectionRenderer"]?.jsonObject?.get("contents")?.jsonArray
+                if (itemSectionContents != null) {
+                    for (innerEl in itemSectionContents) {
+                        val innerObj = innerEl as? JsonObject ?: continue
+                        innerObj["musicPlaylistShelfRenderer"]?.jsonObject?.let { candidateShelves.add(it) }
+                    }
+                }
+            }
+        }
+
+        if (candidateShelves.isEmpty()) return null
+        if (expectedCleanId == null) return candidateShelves.first()
+
+        for (shelf in candidateShelves) {
+            val shelfPid = shelf["playlistId"]?.jsonPrimitive?.contentOrNull
+                ?.let { normalizePlaylistId(it) }
+                ?.takeIf { it.isNotBlank() }
+            if (shelfPid == null || shelfPid == expectedCleanId) {
+                return shelf
+            }
+        }
+        return null
+    }
+
+    private fun extractTracksFromPlaylistContents(contents: JsonArray?): List<RemoteTrack> {
+        if (contents == null) return emptyList()
+        val tracks = mutableListOf<RemoteTrack>()
+        for (element in contents) {
+            val itemObj = element as? JsonObject ?: continue
+            // Only parse direct track rows in the playlist shelf; ignore any embedded non-track shelves
+            val responsive = itemObj["musicResponsiveListItemRenderer"]?.jsonObject ?: continue
+            val track = parseTrackFromResponsiveItem(responsive)
+            if (track != null) {
+                tracks.add(track)
+            }
+        }
+        return tracks
+    }
+
+    private fun extractPlaylistShelfContinuationToken(shelf: JsonObject): String? {
+        shelf["continuations"]?.jsonArray?.forEach { contEl ->
+            val contObj = contEl as? JsonObject ?: return@forEach
+            val nextToken = contObj["nextContinuationData"]?.jsonObject
+                ?.get("continuation")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            if (nextToken != null) return nextToken
+
+            val cmdToken = contObj["continuationEndpoint"]?.jsonObject
+                ?.get("continuationCommand")?.jsonObject
+                ?.get("token")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            if (cmdToken != null) return cmdToken
+        }
+        return extractContinuationItemToken(shelf["contents"]?.jsonArray)
+    }
+
+    private fun extractContinuationItemToken(contents: JsonArray?): String? {
+        if (contents == null) return null
+        for (element in contents) {
+            val obj = element as? JsonObject ?: continue
+            val contItem = obj["continuationItemRenderer"]?.jsonObject ?: continue
+            val token = contItem["continuationEndpoint"]?.jsonObject
+                ?.get("continuationCommand")?.jsonObject
+                ?.get("token")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            if (token != null) return token
+        }
+        return null
+    }
+
+    private fun parseGeneralBrowse(json: JsonObject, browseIdHint: String? = null): BrowseResult {
         var pageTitle = extractHeaderTitle(json)
         val headerThumb = extractHeaderThumbnail(json)
         val description = extractHeaderDescription(json)
@@ -425,7 +682,11 @@ object InnerTubeParser {
             ?: ReleaseYearParser.extractYearFromSubtitle(secondSubtitleText)
     }
 
-    private fun extractPlaylistEditableInfo(json: JsonObject, browseIdHint: String?): Pair<Boolean, String?> {
+    private fun extractPlaylistEditableInfo(
+        json: JsonObject,
+        browseIdHint: String?,
+        playlistShelf: JsonObject? = null
+    ): Pair<Boolean, String?> {
         val normalizedId = browseIdHint?.removePrefix("VL")
         if (normalizedId == "LM") return false to null
 
@@ -452,35 +713,47 @@ object InnerTubeParser {
                     ?.get("playlistPrivacy")?.jsonPrimitive?.contentOrNull
         }
 
+        val scanRoots = buildList<JsonElement> {
+            rawHeader?.let { add(it) }
+            playlistShelf?.let { add(it) }
+            if (rawHeader == null && playlistShelf == null) add(json)
+        }
+
         if (!isEditable) {
-            findAllObjects(json, "musicPlaylistEditHeaderRenderer") { editRenderer ->
-                isEditable = true
-                if (privacyStatus == null) {
-                    privacyStatus = editRenderer["privacy"]?.jsonPrimitive?.contentOrNull
+            for (root in scanRoots) {
+                findAllObjects(root, "musicPlaylistEditHeaderRenderer") { editRenderer ->
+                    isEditable = true
+                    if (privacyStatus == null) {
+                        privacyStatus = editRenderer["privacy"]?.jsonPrimitive?.contentOrNull
+                    }
                 }
             }
         }
 
         if (!isEditable) {
-            findAllObjects(json, "playlistEditEndpoint") { endpoint ->
-                val actions = endpoint["actions"]?.jsonArray
-                if (actions != null && actions.any { act ->
-                        val type = act.jsonObject["action"]?.jsonPrimitive?.contentOrNull
-                        type == "ACTION_REMOVE_VIDEO" ||
-                            type == "ACTION_MOVE_VIDEO_BEFORE" ||
-                            type == "ACTION_SET_PLAYLIST_NAME" ||
-                            type == "ACTION_SET_PLAYLIST_DESCRIPTION" ||
-                            type == "ACTION_SET_PLAYLIST_PRIVACY"
+            for (root in scanRoots) {
+                findAllObjects(root, "playlistEditEndpoint") { endpoint ->
+                    val actions = endpoint["actions"]?.jsonArray
+                    if (actions != null && actions.any { act ->
+                            val type = act.jsonObject["action"]?.jsonPrimitive?.contentOrNull
+                            type == "ACTION_REMOVE_VIDEO" ||
+                                type == "ACTION_MOVE_VIDEO_BEFORE" ||
+                                type == "ACTION_SET_PLAYLIST_NAME" ||
+                                type == "ACTION_SET_PLAYLIST_DESCRIPTION" ||
+                                type == "ACTION_SET_PLAYLIST_PRIVACY"
+                        }
+                    ) {
+                        isEditable = true
                     }
-                ) {
+                }
+            }
+        }
+
+        if (!isEditable) {
+            for (root in scanRoots) {
+                findAllObjects(root, "deletePlaylistEndpoint") {
                     isEditable = true
                 }
-            }
-        }
-
-        if (!isEditable) {
-            findAllObjects(json, "deletePlaylistEndpoint") {
-                isEditable = true
             }
         }
 
